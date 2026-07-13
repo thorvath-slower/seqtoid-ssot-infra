@@ -97,8 +97,62 @@ variable "ecr_repositories" {
   default = ["seqtoid-web", "graphql-federation", "seqtoid-workflows"]
 }
 
+# ECR pull-through cache rules for public base images (GA-#511). Defaults in the
+# registries module to a single Docker Hub rule (the only upstream our builds
+# use); override per-account here if a stack needs extra upstreams.
+variable "ecr_pull_through_cache_rules" {
+  description = "Per-account override for the registries module's ECR pull-through cache rules. See modules/registries/variables.tf for the shape and Docker Hub default."
+  type = map(object({
+    ecr_repository_prefix = string
+    upstream_registry_url = string
+    authenticated         = bool
+  }))
+  default = {
+    dockerhub = {
+      ecr_repository_prefix = "docker-hub"
+      upstream_registry_url = "registry-1.docker.io"
+      authenticated         = true
+    }
+  }
+}
+
 variable "tags" {
   description = "Extra tags merged into every resource."
   type        = map(string)
   default     = {}
+}
+
+# --- Observability (CZID-364) -------------------------------------------------
+variable "enable_container_insights" {
+  description = <<-EOT
+    Enable the amazon-cloudwatch-observability EKS addon (Container Insights) in
+    the foundation eks module. Publishes node/pod metrics that the EKS baseline
+    alarms depend on. Opt-in per env (per-node CloudWatch cost; only reconciles
+    once nodes are Ready) — apply deliberately (Bucket B).
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "enable_eks_alarms" {
+  description = <<-EOT
+    Create the baseline EKS CloudWatch alarms (node NotReady / low node count /
+    pods failed / node CPU+memory in monitoring-eks.tf, plus the control-plane
+    apiserver-5xx alarm in monitoring-eks-controlplane.tf). The node/pod alarms
+    require enable_container_insights so the ContainerInsights metrics exist; the
+    control-plane 5xx alarm only needs cluster audit logging (already enabled).
+    Keep false until the cluster (+ addon, for the node/pod alarms) is live.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "eks_apiserver_5xx_threshold" {
+  description = <<-EOT
+    Sum of apiserver 5xx audit entries over the alarm period (5m) above which the
+    EKS control-plane 5xx alarm fires. Conservative default; tune once a real
+    baseline is observed. Only used when enable_eks_alarms = true.
+  EOT
+  type        = number
+  default     = 10
 }
