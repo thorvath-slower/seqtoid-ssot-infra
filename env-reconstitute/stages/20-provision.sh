@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Stage: provision. Rebuild the stacks in FORWARD dependency order (foundation before
+# consumers). Sizing/resilience come from the env (single_nat etc.) so dev != prod
+# without any code fork -- env parity by parameter, not by copy.
+set -euo pipefail
+echo "[provision] env=${RECON_ENV} single_nat=${RECON_SINGLE_NAT} mode=${RECON_MODE}"
+
+STACKS_FORWARD="state-foundation/foundation state-foundation/consumers/seqtoid-web"
+
+for stack in $STACKS_FORWARD; do
+  dir="${RECON_INFRA_DIR}/${stack}"
+  [ -d "$dir" ] || { echo "[provision] ${stack}: no such stack dir -- skipping"; continue; }
+  echo "[provision] ${stack}"
+  ( cd "$dir"
+    terraform init -input=false -reconfigure >/dev/null 2>&1 || { echo "REAL FAILURE: init ${stack}"; exit 1; }
+    terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
+    ARGS="-input=false -var=environment=${RECON_ENV} -var=single_nat=${RECON_SINGLE_NAT}"
+    if [ "${RECON_MODE}" = "apply" ]; then
+      if [ "${RECON_APPLY_VIA_CI:-0}" = "1" ]; then
+        echo "[provision] dispatching apply for ${stack} to CI (Rosetta wall)"
+        "${RECON_ROOT}/lib/ci-apply.sh" "${stack}" "${RECON_ENV}" || { echo "REAL FAILURE: CI apply ${stack}"; exit 1; }
+      else
+        terraform apply -auto-approve $ARGS || { echo "REAL FAILURE: apply ${stack}"; exit 1; }
+      fi
+    else
+      terraform plan $ARGS | tail -6 || { echo "REAL FAILURE: plan ${stack}"; exit 1; }
+    fi
+  ) || exit 1
+done
+echo "[provision] OK (${RECON_MODE})"
