@@ -71,19 +71,43 @@ else
 fi
 
 # --- 3. schema drift -------------------------------------------------------------
-# The committed schema must match what the migrations actually produce.
-echo "[migration] checking committed schema for drift"
-if [ -n "${GATE_WEB_REPO:-}" ] && [ -d "${GATE_WEB_REPO}/db" ]; then
-  SCHEMA_FILE=$(ls "${GATE_WEB_REPO}"/db/schema.rb "${GATE_WEB_REPO}"/db/structure.sql 2>/dev/null | head -1 || true)
-  if [ -n "$SCHEMA_FILE" ]; then
-    if (cd "$GATE_WEB_REPO" && ! git diff --quiet -- "$SCHEMA_FILE"); then
-      fail "committed schema ($SCHEMA_FILE) is dirty after migrate -- schema drift"
+# A migration that doesn't update schema.rb (or a hand-edited schema) is a real defect.
+# But this check is ONLY meaningful when the DB was freshly loaded from the COMMITTED
+# schema in this same environment -- then `db:migrate` should be a no-op and re-dumping
+# schema.rb should reproduce the committed file. Run against a stale or differently-seeded
+# DB (like an ad-hoc dev container), the re-dump reflects the DB's history and the runner's
+# Rails/MySQL dump quirks (Schema[7.0] vs [7.2], utf8 vs utf8mb3, datetime precision,
+# env-var interpolations in column defaults) -- none of which is candidate drift.
+#
+# So it is GATED on GATE_SCHEMA_BASELINE_CLEAN=1, which the caller sets only when it has
+# just done `db:schema:load` from the committed schema (real CI does; the deploy PreSync
+# migrate Job does). Absent that guarantee we SKIP -- a skip is honest; a false failure
+# trains people to ignore the gate.
+SCHEMA_FILE=$(ls "${GATE_WEB_REPO:-/nonexistent}"/db/schema.rb "${GATE_WEB_REPO:-/nonexistent}"/db/structure.sql 2>/dev/null | head -1 || true)
+if [ "${GATE_SCHEMA_BASELINE_CLEAN:-0}" != "1" ]; then
+  echo "[migration] schema-drift check SKIPPED (GATE_SCHEMA_BASELINE_CLEAN!=1: DB not proven schema-loaded in this env)."
+elif [ -z "$SCHEMA_FILE" ]; then
+  echo "[migration] no schema.rb/structure.sql found -- skipping drift check"
+else
+  echo "[migration] checking committed schema for drift (normalized)"
+  norm() { sed -E -e 's/ActiveRecord::Schema\[[0-9.]+\]/ActiveRecord::Schema[VER]/' -e 's/utf8mb3/utf8/g' -e 's/#\{[^}]*\}//g'; }
+  REL="${SCHEMA_FILE#"$GATE_WEB_REPO"/}"
+  committed="$(git -C "$GATE_WEB_REPO" show "HEAD:${REL}" 2>/dev/null || true)"
+  if [ -z "$committed" ]; then
+    echo "[migration] committed schema not resolvable from git -- skipping drift check"
+  else
+    DIFF=$(diff <(printf '%s\n' "$committed" | norm) <(norm < "$SCHEMA_FILE") || true)
+    # always restore the working tree first -- the re-dump must never be left behind
+    git -C "$GATE_WEB_REPO" checkout -- "$REL" 2>/dev/null || true
+    if [ -n "$DIFF" ]; then
+      echo "$DIFF" | head -40
+      fail "schema drift: db:migrate produced a schema.rb that differs structurally from the committed one (dump-environment noise already normalized out)."
     fi
     echo "[migration] no schema drift"
-  else
-    echo "[migration] no schema.rb/structure.sql found -- skipping drift check"
   fi
 fi
+# belt-and-suspenders: never leave schema.rb dirty regardless of path above
+[ -n "$SCHEMA_FILE" ] && git -C "$GATE_WEB_REPO" checkout -- "${SCHEMA_FILE#"$GATE_WEB_REPO"/}" 2>/dev/null || true
 
 # --- 4. undeclared destructive DDL ------------------------------------------------
 # drop_table / remove_column / rename_column are data-destroying. They are allowed, but
