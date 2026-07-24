@@ -104,3 +104,35 @@ stubs cannot be counted as passes. Reaching a first legitimate `READY` requires 
   remediation that fires is recorded.
 - **Baseline store** for regression comparison of metric phases.
 - **Alert routing** on red (roadmap 745).
+
+## Dark-color deploy + cutover (the "cutover is the gate")
+
+The gate can deploy the candidate itself and gate the traffic switch on its verdict:
+
+```bash
+# dry-run (prints the exact kubectl commands, mutates nothing):
+./run_gate.py --digest sha256:<64hex> --target-env dev --deploy-dark --cutover-on-ready
+
+# for real (dev only), add:  GATE_DEPLOY_EXECUTE=1
+```
+
+Flow: deploy the digest as the **dark color** (`rolloutStrategy: pingpong` = Argo Rollouts
+canary + ALB weighted target groups) held at **weight 0** -- live-shaped, zero user traffic
+-- point every live phase (`boot_config`, `browser_e2e`, `load_soak`, `chaos`...) at it,
+run the suite, then:
+
+- **READY + `--cutover-on-ready`** -> `kubectl argo rollouts promote` shifts the weight
+  gradually (pingpong, no atomic flip, no 503 gap). The new version goes live.
+- **anything else** -> `kubectl argo rollouts abort` parks the dark color; the stable
+  color kept 100% of the weight throughout, so no user ever saw the candidate.
+
+Strategy note: the live rollout is **pingpong (canary-based)**, not blueGreen -- blueGreen's
+atomic `activeService` selector flip dropped ~30s of 503s per promotion and cannot inject
+readiness gates. The dark-color model still holds: dark = the canary color at 0% weight.
+The commands (`set image` / `promote` / `abort`) are strategy-agnostic, so this also works
+if the chart is flipped back to blueGreen.
+
+Guardrails (`deploy/guard.sh`, all fail-closed): dev-only (staging/prod refused), a plan
+unless `GATE_DEPLOY_EXECUTE=1`, and on a real mutation the kubectl context must match the
+env's cluster and the AWS account must match the env. Names follow the EKS cutover runbook:
+namespace `czid-<env>`, rollout `czid-<env>-seqtoid-web`.

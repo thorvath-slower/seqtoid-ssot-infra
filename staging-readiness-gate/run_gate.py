@@ -226,6 +226,13 @@ def main():
     ap.add_argument("--only", default="", help="comma-separated phase ids to run")
     ap.add_argument("--dry-run", action="store_true", help="plan only, run nothing")
     ap.add_argument("--list", action="store_true", help="list phases and exit")
+    ap.add_argument("--deploy-dark", action="store_true",
+                    help="deploy the digest to the dark (0-weight canary) color, run phases "
+                         "against it, then cut over on green / park on red. Dev-only, and a "
+                         "dry-run unless GATE_DEPLOY_EXECUTE=1.")
+    ap.add_argument("--cutover-on-ready", action="store_true",
+                    help="with --deploy-dark: promote (pingpong weight shift) if the verdict "
+                         "is READY. Without it, a green run still leaves the dark color parked.")
     args = ap.parse_args()
 
     phases = (_load_yaml(CONFIG / "phases.yaml") or {}).get("phases", []) or []
@@ -261,7 +268,31 @@ def main():
     if args.dry_run:
         for p in selected:
             print(f"  would run {p.get('id'):<22} status={p.get('status')}")
+        if args.deploy_dark:
+            print("  would deploy the digest to the dark (0-weight canary) color first,")
+            print("  point the phases at it, then " +
+                  ("cut over on green / park on red" if args.cutover_on_ready else "park it regardless"))
         return 0
+
+    # ---- deploy the candidate as the DARK color (0-weight canary) before phases run ----
+    deployed = False
+    if args.deploy_dark:
+        rc = subprocess.run(["bash", str(HERE / "deploy" / "deploy_dark.sh")],
+                            env=dict(os.environ, **ctx)).returncode
+        if rc != 0:
+            print("\nVERDICT: NOT_READY  (dark-color deploy failed -- nothing was cut over)")
+            return 1
+        deployed = True
+        # point the live-target phases at the dark endpoint the deploy resolved
+        try:
+            dark_url = open("/tmp/gate_dark_url").read().strip()
+        except OSError:
+            dark_url = ""
+        if dark_url:
+            for k in ("GATE_BOOT_URL", "GATE_E2E_BASE_URL", "GATE_SMOKE_URL",
+                      "GATE_LOAD_TARGET_URL", "GATE_SLO_PROBE_URL"):
+                ctx[k] = dark_url
+            print(f"  phases will target the dark endpoint: {dark_url}\n")
 
     started = datetime.now(timezone.utc)
     records, done_ok = [], set()
@@ -290,6 +321,21 @@ def main():
     flaky = [r for r in records if r["result"] == RESULT_FLAKY]
     ready = not failed and not stubs and not blocked
 
+    # ---- the cutover decision: green cuts over, anything else parks the dark color ----
+    cutover_action = None
+    if deployed:
+        if ready and args.cutover_on_ready:
+            print("\n[cutover] verdict READY -> promoting the dark color (pingpong weight shift)")
+            rc = subprocess.run(["bash", str(HERE / "deploy" / "cutover.sh")],
+                                env=dict(os.environ, **ctx)).returncode
+            cutover_action = "cutover" if rc == 0 else "cutover_failed"
+        else:
+            why = "verdict NOT_READY" if not ready else "verdict READY but --cutover-on-ready not set"
+            print(f"\n[rollback] {why} -> parking the dark color (no traffic ever moved)")
+            subprocess.run(["bash", str(HERE / "deploy" / "rollback.sh")],
+                           env=dict(os.environ, **ctx))
+            cutover_action = "parked"
+
     record = {
         "gate_version": "0.1.0",
         "digest": args.digest,
@@ -303,6 +349,8 @@ def main():
         "unimplemented_phases": [r["id"] for r in stubs],
         "blocked_phases": [r["id"] for r in blocked],
         "flaky_phases": [r["id"] for r in flaky],
+        "dark_deploy": deployed,
+        "cutover_action": cutover_action,
         "waivers": [],
     }
 
