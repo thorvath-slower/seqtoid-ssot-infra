@@ -47,6 +47,8 @@ deploy_guard() {
   echo "  [deploy-guard] OK: env=${env} context=${ctx} execute=1" >&2
 }
 
-# Resolve the real names from the env, matching the EKS cutover runbook convention.
-deploy_ns()      { echo "czid-$1"; }
+# Resolve the real names from the env. Confirmed against the live dev cluster
+# (2026-07-24): the NAMESPACE is seqtoid-<env> (post-rebrand), but the ROLLOUT still
+# carries the old czid- prefix (rebrand incomplete on the Rollout object name).
+deploy_ns()      { echo "seqtoid-$1"; }
 deploy_rollout() { echo "czid-$1-seqtoid-web"; }

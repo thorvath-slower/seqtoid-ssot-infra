@@ -20,7 +20,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/guard.sh"
 ENV="${GATE_TARGET_ENV:?GATE_TARGET_ENV required}"
 DIGEST="${GATE_DIGEST:?GATE_DIGEST required}"
 REPO="${GATE_IMAGE_REPO:-491013321714.dkr.ecr.us-west-2.amazonaws.com/seqtoid-web}"
-CONTAINER="${GATE_ROLLOUT_CONTAINER:-web}"
+CONTAINER="${GATE_ROLLOUT_CONTAINER:-rails}"   # confirmed: the container is 'rails'
 
 deploy_guard "$ENV"
 NS="$(deploy_ns "$ENV")"; ROLLOUT="$(deploy_rollout "$ENV")"
@@ -45,9 +45,21 @@ else
   echo "  DRY-RUN: would wait for Healthy + Paused-at-weight-0 (dark)"
 fi
 
-# 3. resolve the dark endpoint = the canary color's service (0% weight). Port-forward so
-#    the gate's phases (boot_config, browser_e2e, load, chaos...) reach the dark color.
-DARK_SVC="${GATE_DARK_SERVICE:-${ROLLOUT}-canary}"   # pingpong ping/pong: set GATE_DARK_SERVICE to the 0-weight color's svc
+# 3. resolve the dark endpoint. The live rollout uses pingPong: two services (ping, pong)
+#    that alternate; the DARK one is whichever currently points at the NEW canary RS, not
+#    the stable RS. Resolve it dynamically -- which of ping/pong is dark flips every deploy.
+#    GATE_DARK_SERVICE overrides.
+if [ -n "${GATE_DARK_SERVICE:-}" ]; then
+  DARK_SVC="$GATE_DARK_SERVICE"
+elif [ "${GATE_DEPLOY_EXECUTE:-0}" = "1" ]; then
+  STABLE_HASH=$(kubectl get rollout "$ROLLOUT" -n "$NS" -o jsonpath='{.status.canary.weights.stable.podTemplateHash}' 2>/dev/null)
+  PING="${ROLLOUT}-ping"; PONG="${ROLLOUT}-pong"
+  PH=$(kubectl get svc "$PING" -n "$NS" -o jsonpath='{.spec.selector.rollouts-pod-template-hash}' 2>/dev/null)
+  if [ -n "$STABLE_HASH" ] && [ "$PH" = "$STABLE_HASH" ]; then DARK_SVC="$PONG"; else DARK_SVC="$PING"; fi
+  echo "[deploy-dark] stable_hash=${STABLE_HASH} ping_hash=${PH} -> dark service=${DARK_SVC}"
+else
+  DARK_SVC="${ROLLOUT}-<ping|pong: resolved at execute>"
+fi
 if [ "${GATE_DEPLOY_EXECUTE:-0}" = "1" ]; then
   LPORT="${GATE_DARK_LOCAL_PORT:-18080}"
   kubectl -n "$NS" port-forward "svc/${DARK_SVC}" "${LPORT}:80" >/tmp/gate_dark_pf.log 2>&1 &
