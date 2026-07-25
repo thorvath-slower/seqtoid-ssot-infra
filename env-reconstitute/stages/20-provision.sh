@@ -5,11 +5,10 @@
 set -euo pipefail
 echo "[provision] env=${RECON_ENV} single_nat=${RECON_SINGLE_NAT} mode=${RECON_MODE}"
 
-# Foundation only for now. consumers/seqtoid-web is a remote-state-reader STUB that creates nothing
-# and has its own required vars (state_bucket) + no `environment` var, so it is not part of the
-# working one-button yet. Re-add it here once it holds real app-consumer infra AND its var wiring
-# (state_bucket, etc.) is plumbed through provision. The app layer otherwise lives in web-infra.
-STACKS_FORWARD="state-foundation/foundation"
+# foundation (network / EKS / KMS / ECR / IAM), then addons (platform addons via
+# eks-blueprints-addons installed onto the foundation's cluster). consumers/seqtoid-web stays OUT (a
+# remote-state stub that creates nothing + has unwired vars); the app layer lives in web-infra.
+STACKS_FORWARD="state-foundation/foundation state-foundation/addons"
 
 for stack in $STACKS_FORWARD; do
   dir="${RECON_INFRA_DIR}/${stack}"
@@ -26,15 +25,19 @@ for stack in $STACKS_FORWARD; do
       exit 1
     fi
     terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
+    # Pass each stack ONLY the vars it declares (terraform errors on an undeclared -var). environment
+    # is common; foundation owns single_nat/vpc_cidr/create_github_oidc; foundation+addons take name_prefix.
     ARGS="-input=false -var=environment=${RECON_ENV}"
-    # single_nat_gateway + vpc_cidr + name_prefix are FOUNDATION vars (it owns the VPC + names the
-    # resources); pass them only to that stack so other stacks don't warn on undeclared vars.
-    if [ "$stack" = "state-foundation/foundation" ]; then
-      ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT}"
-      ARGS="${ARGS} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
-      [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
-      [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-    fi
+    case "$stack" in
+      state-foundation/foundation)
+        ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
+        [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
+        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        ;;
+      state-foundation/addons)
+        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        ;;
+    esac
     if [ "${RECON_MODE}" = "apply" ]; then
       if [ "${RECON_APPLY_VIA_CI:-0}" = "1" ]; then
         echo "[provision] dispatching apply for ${stack} to CI (Rosetta wall)"

@@ -5,9 +5,8 @@ set -euo pipefail
 echo "[teardown] env=${RECON_ENV} mode=${RECON_MODE}"
 
 # Consumers depend on the foundation, so they come down first.
-# Foundation only (mirrors provision). consumers/seqtoid-web is a stub that creates nothing; re-add
-# it here (before foundation) once it manages real infra.
-STACKS_REVERSE="state-foundation/foundation"
+# Reverse of provision: addons come down first (they run ON the cluster), then the foundation.
+STACKS_REVERSE="state-foundation/addons state-foundation/foundation"
 
 for stack in $STACKS_REVERSE; do
   dir="${RECON_INFRA_DIR}/${stack}"
@@ -27,12 +26,16 @@ for stack in $STACKS_REVERSE; do
     # create_github_oidc_provider=false keeps the account-global OIDC a DATA source (never destroyed);
     # a wrong name_prefix/vpc_cidr would target the wrong names. Mirrors provision's foundation block.
     ARGS="-input=false -var=environment=${RECON_ENV}"
-    if [ "$stack" = "state-foundation/foundation" ]; then
-      ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT}"
-      ARGS="${ARGS} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
-      [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
-      [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-    fi
+    case "$stack" in
+      state-foundation/foundation)
+        ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
+        [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
+        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        ;;
+      state-foundation/addons)
+        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        ;;
+    esac
     if [ "${RECON_MODE}" = "apply" ]; then
       terraform destroy -auto-approve $ARGS \
         || { echo "REAL FAILURE: destroy ${stack}"; exit 1; }
