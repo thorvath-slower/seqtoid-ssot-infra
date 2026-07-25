@@ -12,9 +12,15 @@ for stack in $STACKS_FORWARD; do
   [ -d "$dir" ] || { echo "[provision] ${stack}: no such stack dir -- skipping"; continue; }
   echo "[provision] ${stack}"
   ( cd "$dir"
-    INIT_ARGS="-input=false -reconfigure"
-    [ -n "${RECON_BACKEND_HCL:-}" ] && INIT_ARGS="${INIT_ARGS} -backend-config=${RECON_BACKEND_HCL}"
-    terraform init $INIT_ARGS >/dev/null 2>&1 || { echo "REAL FAILURE: init ${stack} (backend=${RECON_BACKEND_HCL:-stack-default})"; exit 1; }
+    # Array, not a flat string: RECON_BACKEND_HCL is an absolute path that can contain a space
+    # (e.g. ".../CSID - Refactor/..."), and an unquoted `$INIT_ARGS` would word-split it.
+    INIT_ARGS=(-input=false -reconfigure)
+    [ -n "${RECON_BACKEND_HCL:-}" ] && INIT_ARGS+=(-backend-config="${RECON_BACKEND_HCL}")
+    if ! terraform init "${INIT_ARGS[@]}" >/tmp/recon_tf_init.log 2>&1; then
+      echo "REAL FAILURE: init ${stack} (backend=${RECON_BACKEND_HCL:-stack-default})"
+      tail -25 /tmp/recon_tf_init.log | sed 's/^/  | /'
+      exit 1
+    fi
     terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
     ARGS="-input=false -var=environment=${RECON_ENV}"
     # single_nat_gateway + vpc_cidr + name_prefix are FOUNDATION vars (it owns the VPC + names the
