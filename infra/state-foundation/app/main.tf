@@ -9,10 +9,10 @@
 # THE CONTRACT WITH THE CHART (seqtoid-web/deploy/charts/seqtoid-web):
 #   - serviceAccount.roleArn  = this role's ARN (seqtoid-web-<env>); the SA lives in namespace
 #     seqtoid-<env> and is annotated eks.amazonaws.com/role-arn.
-#   - the app entrypoint runs `chamber exec idseq-<env>-web`, i.e. it reads SSM /idseq-<env>-web/* --
-#     this stack writes the DB / Redis / bucket config there, and the role is granted read on exactly
-#     that path.
-#   - SAMPLES_BUCKET_NAME (written to Chamber) wins over the chart's computed default at runtime.
+#   - the app entrypoint runs `chamber exec <chamber_service>` (secrets.chamber.service =
+#     seqtoid-<env>-web), reading SSM /seqtoid-<env>-web/*. This stack does NOT write those params --
+#     the chamber-seed hook (bootstrap) clones the legacy base config there + repoints infra keys; this
+#     stack only GRANTS the IRSA role read on exactly that path.
 # =============================================================================
 
 provider "aws" {
@@ -24,11 +24,13 @@ data "aws_region" "current" {}
 data "aws_partition" "current" {}
 
 locals {
-  name            = "${var.name_prefix}-${var.environment}" # seqtoid-sandbox
-  account_id      = data.aws_caller_identity.current.account_id
-  partition       = data.aws_partition.current.partition
-  app_namespace   = coalesce(var.app_namespace, "seqtoid-${var.environment}")
-  chamber_service = coalesce(var.chamber_service, "idseq-${var.environment}-web")
+  name          = "${var.name_prefix}-${var.environment}" # seqtoid-sandbox
+  account_id    = data.aws_caller_identity.current.account_id
+  partition     = data.aws_partition.current.partition
+  app_namespace = coalesce(var.app_namespace, "seqtoid-${var.environment}")
+  # Fresh seqtoid path (NOT the legacy idseq-<env>-web): the chart sets secrets.chamber.service to
+  # match, and the chamber-seed hook clones the legacy base config into it. IRSA read is scoped here.
+  chamber_service = coalesce(var.chamber_service, "${var.name_prefix}-${var.environment}-web")
   chamber_prefix  = "/${local.chamber_service}"
   irsa_role_name  = "${var.name_prefix}-web-${var.environment}" # seqtoid-web-sandbox
   samples_bucket  = "${var.name_prefix}-${var.environment}-samples"
@@ -55,25 +57,14 @@ data "aws_kms_key" "app" {
   key_id = "alias/${local.name}-app"
 }
 
+# Kept for the IRSA ReadDbSecret grant (the app may read the RDS-managed secret directly).
 data "aws_rds_cluster" "aurora" {
   cluster_identifier = local.name
-}
-
-data "aws_elasticache_replication_group" "redis" {
-  replication_group_id = "${local.name}-redis"
-}
-
-# The RDS-managed master password (data stack set manage_master_user_password = true). Read here to
-# bridge it into Chamber, which is how the app expects the DB password today. This DUPLICATES the
-# secret into SSM (both KMS-encrypted); External Secrets Operator is the eventual replacement (#325).
-data "aws_secretsmanager_secret_version" "db" {
-  secret_id = data.aws_rds_cluster.aurora.master_user_secret[0].secret_arn
 }
 
 locals {
   oidc_issuer_host  = replace(data.aws_eks_cluster.this.identity[0].oidc[0].issuer, "https://", "")
   oidc_provider_arn = "arn:${local.partition}:iam::${local.account_id}:oidc-provider/${local.oidc_issuer_host}"
-  db_creds          = jsondecode(data.aws_secretsmanager_secret_version.db.secret_string)
 }
 
 # =============================================================================
@@ -222,36 +213,10 @@ resource "aws_iam_role_policy" "app" {
 }
 
 # =============================================================================
-# Chamber (SSM) runtime config -- /idseq-<env>-web/*
-# The core connection wiring the app needs to boot + migrate. The FULL key inventory (mail, Auth0,
-# feature flags, ...) is reconciled against the app's config + the legacy Chamber dump when the app
-# is wired live; these are the ones the data layer newly provides.
+# Chamber (SSM) runtime config -- /<chamber_service>/* -- is NOT written here.
+# The app needs a COMPLETE ~33-key config (secret_key_base, DB_*, ES, S3, API keys, ...), not just the
+# infra pointers this stack knows. It is seeded by the env's chamber-seed hook (bootstrap stage), which
+# clones the legacy base chamber to the fresh seqtoid path and repoints the infra keys to the resources
+# provision built. This stack only grants the IRSA role READ on /<chamber_service>/* (see perms above).
+# (Terraform is a poor fit for cloning N pre-existing mixed-type params; the hook owns that.)
 # =============================================================================
-locals {
-  plain_params = {
-    "RDS_ADDRESS"         = data.aws_rds_cluster.aurora.endpoint
-    "RDS_READER_ADDRESS"  = data.aws_rds_cluster.aurora.reader_endpoint
-    "DB_NAME"             = var.db_name
-    "DB_USERNAME"         = var.db_username
-    "SAMPLES_BUCKET_NAME" = aws_s3_bucket.samples.bucket
-    "REDISCLOUD_URL"      = "redis://${data.aws_elasticache_replication_group.redis.primary_endpoint_address}:6379"
-    "AWS_ACCOUNT_ID"      = local.account_id
-    "AWS_REGION"          = var.region
-  }
-}
-
-resource "aws_ssm_parameter" "plain" {
-  for_each = local.plain_params
-  name     = "${local.chamber_prefix}/${each.key}"
-  type     = "String"
-  value    = each.value
-  tags     = local.tags
-}
-
-resource "aws_ssm_parameter" "db_password" {
-  name   = "${local.chamber_prefix}/DB_PASSWORD"
-  type   = "SecureString"
-  key_id = data.aws_kms_key.app.arn
-  value  = local.db_creds["password"]
-  tags   = local.tags
-}

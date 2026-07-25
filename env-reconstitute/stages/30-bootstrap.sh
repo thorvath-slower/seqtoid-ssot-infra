@@ -41,6 +41,15 @@ echo "[bootstrap] configuring kubeconfig for ${CLUSTER} (KUBECONFIG=${KUBECONFIG
 aws eks update-kubeconfig --name "$CLUSTER" --region "${RECON_REGION:-us-west-2}" >/dev/null \
   || { echo "REAL FAILURE: could not update kubeconfig for ${CLUSTER} -- is the foundation up (run provision first)?"; exit 1; }
 
+# Seed the app's Chamber (SSM) config BEFORE the app-of-apps, so pods have a complete config the
+# moment they start. Per-env hook (e.g. sandbox clones the legacy base chamber to the fresh seqtoid
+# path + repoints infra keys to what provision just built). Optional -- skipped if no hook for the env.
+SEED_HOOK="${RECON_ROOT}/hooks/chamber-seed-${RECON_ENV}.sh"
+if [ -x "$SEED_HOOK" ]; then
+  echo "[bootstrap] seeding Chamber config via hooks/chamber-seed-${RECON_ENV}.sh"
+  "$SEED_HOOK" || { echo "REAL FAILURE: chamber-seed hook failed for ${RECON_ENV}"; exit 1; }
+fi
+
 # The app-of-apps root declares an AppProject (sandbox -> project: seqtoid). Argo REJECTS the root
 # Application if that project does not exist yet, so apply the project FIRST. Resolved like APPOFAPPS.
 APPPROJECT="${RECON_APPPROJECT_MANIFEST:-}"
