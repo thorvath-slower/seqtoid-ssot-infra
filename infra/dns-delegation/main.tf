@@ -28,6 +28,20 @@ provider "aws" {
 
 data "aws_partition" "current" {}
 
+locals {
+  # The account ROOTS of the trusted external-dns roles. We trust the root + an aws:PrincipalArn
+  # condition (below) rather than naming the role ARNs directly as principals, because a trust policy
+  # that names a principal which does NOT exist yet is rejected by IAM (MalformedPolicyDocument:
+  # Invalid principal). The consumer external-dns roles only exist AFTER a spin-up (and are recreated
+  # each reconstitute cycle), so the role-ARN-as-principal form would make this stack un-appliable
+  # whenever the sandbox is torn down. Root always exists; the condition keeps it scoped to the exact
+  # role ARNs. Derives the roots from the same role-ARN list so there is a single source of truth.
+  trusted_account_roots = distinct([
+    for arn in var.trusted_externaldns_role_arns :
+    "arn:${data.aws_partition.current.partition}:iam::${split(":", arn)[4]}:root"
+  ])
+}
+
 # --- Trust: the consumer clusters' external-dns IRSA roles may assume this role ----------------
 data "aws_iam_policy_document" "assume" {
   statement {
@@ -36,7 +50,15 @@ data "aws_iam_policy_document" "assume" {
     actions = ["sts:AssumeRole"]
     principals {
       type        = "AWS"
-      identifiers = var.trusted_externaldns_role_arns
+      identifiers = local.trusted_account_roots
+    }
+    # Scope to the EXACT external-dns role ARN(s) -- root trust alone would let any principal in the
+    # consumer account assume this. ArnLike (not StringEquals) so it still matches after the role is
+    # recreated by reconstitute (same name -> same ARN).
+    condition {
+      test     = "ArnLike"
+      variable = "aws:PrincipalArn"
+      values   = var.trusted_externaldns_role_arns
     }
   }
 }
