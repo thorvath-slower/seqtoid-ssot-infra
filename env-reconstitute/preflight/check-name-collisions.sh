@@ -82,7 +82,9 @@ exists_alb()   { aws elbv2 describe-load-balancers --names "$1" --region "$REGIO
 echo "[name-collision] checking candidate create-names:"
 report "eks-cluster"   "${PFX}-${ENV}"               "$(exists_eks  "${PFX}-${ENV}")"
 report "iam-role"      "seqtoid-web-${ENV}"          "$(exists_iam  "seqtoid-web-${ENV}")"
-report "ecr-repo"      "seqtoid-web"                 "$(exists_ecr  "seqtoid-web")"
+# NOT the seqtoid-web ECR repo: the app image lives in a PERSISTENT repo (infra/app-registry/) that is
+# a PREREQUISITE and intentionally pre-exists across reconstitute cycles -- like the ACM cert, it is
+# not a create-name this build would clash with. The foundation makes only namespaced non-app repos.
 report "opensearch"    "${PFX}-${ENV}-heatmap-es"    "$(exists_es   "${PFX}-${ENV}-heatmap-es")"
 report "rds-cluster"   "${PFX}-${ENV}"               "$(exists_rds  "${PFX}-${ENV}")"
 report "app-alb"       "${PFX}-${ENV}-web"           "$(exists_alb  "${PFX}-${ENV}-web")"

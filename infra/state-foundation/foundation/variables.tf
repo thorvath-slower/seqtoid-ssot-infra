@@ -93,8 +93,12 @@ variable "github_deploy_ref" {
 
 # --- Registries ---------------------------------------------------------------
 variable "ecr_repositories" {
-  type    = list(string)
-  default = ["seqtoid-web", "graphql-federation", "seqtoid-workflows"]
+  type = list(string)
+  # NOT seqtoid-web: the app image lives in a PERSISTENT, simple-named `seqtoid-web` repo (see
+  # infra/app-registry/) that survives reconstitute, which is what the chart values pull. A foundation
+  # copy would be a redundant namespaced repo (seqtoid-<env>/seqtoid-web) the app never uses AND would
+  # false-trip the name-collision preflight against the persistent repo.
+  default = ["graphql-federation", "seqtoid-workflows"]
 }
 
 variable "tags" {
