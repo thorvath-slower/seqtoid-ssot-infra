@@ -5,10 +5,12 @@
 set -euo pipefail
 echo "[provision] env=${RECON_ENV} single_nat=${RECON_SINGLE_NAT} mode=${RECON_MODE}"
 
-# foundation (network / EKS / KMS / ECR / IAM), then addons (platform addons via
-# eks-blueprints-addons installed onto the foundation's cluster). consumers/seqtoid-web stays OUT (a
-# remote-state stub that creates nothing + has unwired vars); the app layer lives in web-infra.
-STACKS_FORWARD="state-foundation/foundation state-foundation/data state-foundation/addons"
+# foundation (network / EKS / KMS / ECR / IAM), then data (Aurora + Redis), then app (the
+# seqtoid-web IRSA role + samples bucket + Chamber/SSM config), then addons (platform addons via
+# eks-blueprints-addons installed onto the foundation's cluster). app is pure AWS (no helm), so it
+# runs before addons; the app WORKLOADS are deployed later by the bootstrap stage (Argo). The
+# consumers/seqtoid-web stub stays OUT (a remote-state stub that creates nothing + has unwired vars).
+STACKS_FORWARD="state-foundation/foundation state-foundation/data state-foundation/app state-foundation/addons"
 
 for stack in $STACKS_FORWARD; do
   dir="${RECON_INFRA_DIR}/${stack}"
@@ -34,7 +36,7 @@ for stack in $STACKS_FORWARD; do
         [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
         ;;
-      state-foundation/addons | state-foundation/data)
+      state-foundation/addons | state-foundation/data | state-foundation/app)
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
         ;;
     esac

@@ -1,0 +1,60 @@
+# state-foundation/app/variables.tf
+variable "region" {
+  type    = string
+  default = "us-west-2"
+}
+
+# name_prefix + environment compose the foundation name (<prefix>-<env> = seqtoid-sandbox), which the
+# data sources use to find the cluster / VPC / KMS / data-layer, and which names the app IRSA role.
+variable "name_prefix" {
+  type    = string
+  default = "seqtoid"
+}
+
+variable "environment" {
+  type    = string
+  default = "sandbox"
+}
+
+# Kubernetes namespace the seqtoid-web release deploys into (apps/<env> -> seqtoid-<env>). The IRSA
+# trust policy is scoped to service accounts in THIS namespace.
+variable "app_namespace" {
+  type    = string
+  default = "" # empty -> computed as seqtoid-<environment>
+}
+
+# The app's Kubernetes service account name. The chart renders it from
+# "<project>-<environment>-<chart>" (helm fullname) and annotates it with the IRSA role. Left as a
+# StringLike suffix match by default (see main.tf) so the trust survives the project-prefix (czid vs
+# seqtoid) not being finalised in the chart values yet; set an exact name to tighten.
+variable "service_account_name" {
+  type    = string
+  default = "" # empty -> StringLike "*seqtoid-web" within app_namespace
+}
+
+# Chamber service the app entrypoint reads (`chamber exec idseq-<env>-web`). Its SSM parameter path
+# is /<chamber_service>/* -- this stack writes the app's runtime config there and the IRSA role is
+# granted read on exactly that path. Matches the chart's seqtoid-web.chamberService helper default.
+variable "chamber_service" {
+  type    = string
+  default = "" # empty -> idseq-<environment>-web
+}
+
+# Aurora database name + master user (must match the data stack: db_name / db_username there).
+variable "db_name" {
+  type    = string
+  default = "idseq"
+}
+
+variable "db_username" {
+  type    = string
+  default = "idseqmaster"
+}
+
+# Extra Step Functions state-machine ARNs the app may start (pipeline dispatch). Default grants the
+# whole env's namespace; the real SFN ARNs live in workflow-infra and may not exist during a lean
+# rehearsal (IRSA grants do not require the resource to exist). Tighten once the SFNs are known.
+variable "extra_tags" {
+  type    = map(string)
+  default = {}
+}
