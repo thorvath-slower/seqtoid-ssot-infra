@@ -31,6 +31,11 @@ if [ "${RECON_MODE}" != "apply" ]; then
 fi
 
 # --apply: a real reconstitution. Refuse to declare the env 'ready' with no proven data load.
+# Ensure kubectl points at the cluster: reuse the bootstrap stage's isolated kubeconfig (same stable
+# path), and refresh it so this stage also works standalone (ONLY="dataload"). Idempotent.
+export KUBECONFIG="${RECON_KUBECONFIG:-${TMPDIR:-/tmp}/recon-kubeconfig-${RECON_ENV}}"
+aws eks update-kubeconfig --name "${RECON_NAME_PREFIX:-czid}-${RECON_ENV}" --region "${RECON_REGION:-us-west-2}" >/dev/null 2>&1 || true
+
 if [ -n "$OVERRIDE" ]; then
   echo "[dataload] running RECON_DATALOAD_CMD override"
   bash -c "$OVERRIDE" || { echo "REAL FAILURE: RECON_DATALOAD_CMD failed"; exit 1; }

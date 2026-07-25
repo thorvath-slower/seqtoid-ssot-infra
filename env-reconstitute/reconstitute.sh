@@ -117,6 +117,9 @@ export RECON_WORKSPACE="${RECON_WORKSPACE:-$(cd "${RECON_ROOT}/../.." && pwd)}"
 # than guessing. The data-load action is NOT resolved here: it is a per-env hook (see the dataload
 # stage) because migrate + reference-data steps are richer than a single string.
 export RECON_APPOFAPPS_MANIFEST="${RECON_APPOFAPPS_MANIFEST:-$(policy "$ENV" appofapps_manifest "")}"
+# The Argo AppProject the app-of-apps root declares (bootstrap applies it BEFORE the root, or Argo
+# rejects the root Application). Empty -> bootstrap skips it (env reuses an existing project).
+export RECON_APPPROJECT_MANIFEST="${RECON_APPPROJECT_MANIFEST:-$(policy "$ENV" appproject_manifest "")}"
 export RECON_SMOKE_URL="${RECON_SMOKE_URL:-$(policy "$ENV" smoke_url "")}"
 
 # Per-env terraform S3 backend config (each env's state in its OWN account -- no cross-account

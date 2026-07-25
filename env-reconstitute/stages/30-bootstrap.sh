@@ -32,9 +32,31 @@ fi
 [ -n "$APPOFAPPS" ] || { echo "REAL FAILURE: no app-of-apps root wired for '${RECON_ENV}' -- cannot bootstrap the cluster. Set ${RECON_ENV}.appofapps_manifest in config/envs.conf (or RECON_APPOFAPPS_MANIFEST). The gitops root for this env is not yet stood up."; exit 1; }
 [ -f "$APPOFAPPS" ] || { echo "REAL FAILURE: app-of-apps manifest not found at ${APPOFAPPS} (resolved from '${RECON_APPOFAPPS_MANIFEST}'). Check the path / RECON_WORKSPACE."; exit 1; }
 
+# Point kubectl at the FRESH cluster the foundation just created -- nothing has yet. Use an isolated
+# kubeconfig (a stable per-env path) so we do not clobber the caller's other contexts, and so the
+# dataload stage reuses the same one. update-kubeconfig is idempotent.
+export KUBECONFIG="${RECON_KUBECONFIG:-${TMPDIR:-/tmp}/recon-kubeconfig-${RECON_ENV}}"
+CLUSTER="${RECON_NAME_PREFIX:-czid}-${RECON_ENV}"
+echo "[bootstrap] configuring kubeconfig for ${CLUSTER} (KUBECONFIG=${KUBECONFIG})"
+aws eks update-kubeconfig --name "$CLUSTER" --region "${RECON_REGION:-us-west-2}" >/dev/null \
+  || { echo "REAL FAILURE: could not update kubeconfig for ${CLUSTER} -- is the foundation up (run provision first)?"; exit 1; }
+
+# The app-of-apps root declares an AppProject (sandbox -> project: seqtoid). Argo REJECTS the root
+# Application if that project does not exist yet, so apply the project FIRST. Resolved like APPOFAPPS.
+APPPROJECT="${RECON_APPPROJECT_MANIFEST:-}"
+if [ -n "$APPPROJECT" ]; then
+  case "$APPPROJECT" in /*) ;; *) APPPROJECT="${RECON_WORKSPACE:-$(pwd)}/${APPPROJECT}" ;; esac
+  [ -f "$APPPROJECT" ] || { echo "REAL FAILURE: AppProject manifest not found at ${APPPROJECT} (resolved from '${RECON_APPPROJECT_MANIFEST}')."; exit 1; }
+  echo "[bootstrap] applying AppProject: ${APPPROJECT}"
+  kubectl apply -f "$APPPROJECT" || { echo "REAL FAILURE: applying AppProject"; exit 1; }
+fi
+
 echo "[bootstrap] applying app-of-apps root: ${APPOFAPPS}"
-kubectl apply -f "$APPOFAPPS" || { echo "REAL FAILURE: applying app-of-apps"; exit 1; }
-echo "[bootstrap] waiting for the root Application to become Healthy/Synced"
-kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced application/root --timeout=600s \
-  || { echo "REAL FAILURE: app-of-apps did not sync"; exit 1; }
+# The root Application's name is ENV-SPECIFIC (dev=root, sandbox=seqtoid-root-sandbox), so capture it
+# from the applied object rather than hardcoding `root` for the readiness wait.
+ROOT_APP="$(kubectl apply -f "$APPOFAPPS" -o jsonpath='{.metadata.name}')" \
+  || { echo "REAL FAILURE: applying app-of-apps"; exit 1; }
+echo "[bootstrap] waiting for Application/${ROOT_APP} to become Synced"
+kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced "application/${ROOT_APP}" --timeout=600s \
+  || { echo "REAL FAILURE: app-of-apps (${ROOT_APP}) did not sync"; exit 1; }
 echo "[bootstrap] OK"
