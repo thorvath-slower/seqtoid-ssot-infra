@@ -76,6 +76,16 @@ module "addons" {
       {
         name  = "enableServiceMutatorWebhook"
         value = "false"
+      },
+      # EKS managed nodes run IMDSv2 with a hop limit that blocks pods, so the LBC can't introspect
+      # the VPC id from instance metadata (it crash-loops with a 401). Pass it (and region) explicitly.
+      {
+        name  = "vpcId"
+        value = data.aws_eks_cluster.this.vpc_config[0].vpc_id
+      },
+      {
+        name  = "region"
+        value = var.region
       }
     ]
   }
