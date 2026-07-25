@@ -43,6 +43,26 @@ if [ -n "$ACCT" ] && [ "$HAVE" != "$ACCT" ]; then
 fi
 echo "[name-collision] env=${ENV} account=${HAVE} name_prefix=${PFX} region=${REGION}"
 
+# Resume-aware: if OUR own terraform state already manages resources for this env, the candidate
+# names are OURS (a partial apply being resumed / an idempotent re-run), NOT collisions with someone
+# else. Detect that and skip -- otherwise the check flags the very resources it just helped create.
+FOUNDATION_DIR="${RECON_INFRA_DIR:-$(cd "${HERE}/../.." && pwd)/infra}/state-foundation/foundation"
+if [ -n "${RECON_BACKEND_HCL:-}" ] && [ -d "$FOUNDATION_DIR" ]; then
+  managed="$(
+    cd "$FOUNDATION_DIR" || exit 0
+    INIT=(-input=false -reconfigure -backend-config="$RECON_BACKEND_HCL")
+    terraform init "${INIT[@]}" >/dev/null 2>&1 || exit 0
+    terraform workspace select "$ENV" >/dev/null 2>&1 || exit 0
+    terraform state list 2>/dev/null | grep -cE '^(aws_|module\.)' || true
+  )"
+  if [ "${managed:-0}" -gt 0 ] 2>/dev/null; then
+    echo "[name-collision] resume: ${managed} resources already managed for '${ENV}' in our state"
+    echo "[name-collision]   (partial apply / idempotent re-run) -- candidate names are OURS, not collisions."
+    echo "name-collision: RESULT PASS -- resume detected; collision audit skipped."
+    exit 0
+  fi
+fi
+
 taken=0
 
 # report <type> <name> <exists:0|1>

@@ -30,7 +30,7 @@ CHECK="${RECON_ROOT}/preflight/check-bucket-naming.sh"
 if [ -x "$CHECK" ]; then
   echo "[preflight] auditing S3 bucket naming for cross-account uniqueness"
   if "$CHECK" >/tmp/recon_bucketcheck.log 2>&1; then
-    grep -E "^bucket-naming audit|RESULT" /tmp/recon_bucketcheck.log | sed 's/^/[preflight]   /'
+    grep -E "^bucket-naming audit|RESULT" /tmp/recon_bucketcheck.log | sed 's/^/[preflight]   /' || true
   else
     echo "REAL FAILURE: bucket-naming audit found a cross-account collision risk:"
     grep -E "FAIL|RESULT" /tmp/recon_bucketcheck.log | sed 's/^/  /'
@@ -48,7 +48,7 @@ NCHECK="${RECON_ROOT}/preflight/check-name-collisions.sh"
 if [ -x "$NCHECK" ]; then
   echo "[preflight] auditing live name collisions for '${RECON_ENV}'"
   if "$NCHECK" "${RECON_ENV}" >/tmp/recon_namecheck.log 2>&1; then
-    grep -E "^name-collision: RESULT|SKIPPED" /tmp/recon_namecheck.log | sed 's/^/[preflight]   /'
+    grep -E "^name-collision: RESULT|SKIPPED" /tmp/recon_namecheck.log | sed 's/^/[preflight]   /' || true
   else
     echo "REAL FAILURE: a resource name '${RECON_ENV}' would create already exists in the target account:"
     grep -E "TAKEN|OVERLAP|RESULT|FAILURE" /tmp/recon_namecheck.log | sed 's/^/  /'
