@@ -11,10 +11,11 @@ fmt: ## Auto-format the IaC (terraform fmt -recursive infra/)
 	@terraform fmt -recursive infra/
 
 .PHONY: env-reconstitute
-env-reconstitute: ## Tear down + rebuild an env (ENV=dev|staging|prod; APPLY=1 to execute, else plan). dev is enabled; staging is held; prod is heavily guarded.
-	@test -n "$(ENV)" || { echo "usage: make env-reconstitute ENV=dev [APPLY=1]"; exit 2; }; \
+env-reconstitute: ## Tear down + rebuild an env (ENV=dev|staging|prod|sandbox; APPLY=1 to execute, else plan; ONLY="stages" to scope). dev enabled; staging held; prod heavily guarded; sandbox = isolated rehearsal account.
+	@test -n "$(ENV)" || { echo "usage: make env-reconstitute ENV=dev [APPLY=1] [ONLY=\"provision bootstrap ...\"]"; exit 2; }; \
 	FLAGS="--env $(ENV)"; [ "$(APPLY)" = "1" ] && FLAGS="$$FLAGS --apply"; \
-	./env-reconstitute/reconstitute.sh $$FLAGS
+	[ -n "$(ONLY)" ] && FLAGS="$$FLAGS --only \"$(ONLY)\""; \
+	eval "./env-reconstitute/reconstitute.sh $$FLAGS"
 
 .PHONY: help
 help: ## Show this help

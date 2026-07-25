@@ -1,22 +1,46 @@
 #!/usr/bin/env bash
-# Stage: data load. A running cluster with an empty DB is not 'ready to go'. Apply schema
-# migrations and load the reference data (taxon lineage / NT / NR pointers) the app needs.
+# Stage: data load. A running cluster with an empty DB is not 'ready to go'.
+#
+# Migrations are CHART-OWNED: seqtoid-web ships a migrate-job (deploy/charts/seqtoid-web/
+# templates/migrate-job.yaml) that Argo runs on sync, so the bootstrap stage already drives
+# schema migration via the app-of-apps. This stage's job is therefore to (1) CONFIRM the
+# migrate-job finished, and (2) load the reference data (taxon lineage / NT / NR pointers)
+# the app needs -- the part Argo does not do on its own.
+#
+# The real actions differ per env and are richer than a single command, so they live in a
+# per-env hook: hooks/dataload-<env>.sh (same convention as hooks/verify-backup-<env>.sh).
+# The hook is handed RECON_ENV / RECON_MODE / RECON_INFRA_DIR and must fail closed itself.
+# An explicit RECON_DATALOAD_CMD env var overrides the hook for one-offs / CI.
 set -euo pipefail
 echo "[dataload] env=${RECON_ENV} mode=${RECON_MODE}"
 
+HOOK="${RECON_ROOT}/hooks/dataload-${RECON_ENV}.sh"
+OVERRIDE="${RECON_DATALOAD_CMD:-}"
+
 if [ "${RECON_MODE}" != "apply" ]; then
-  echo "[dataload] plan: would run db:migrate and reference_data load against ${RECON_ENV}."
+  if [ -n "$OVERRIDE" ]; then
+    echo "[dataload] plan: would run RECON_DATALOAD_CMD override for ${RECON_ENV}"
+  elif [ -x "$HOOK" ]; then
+    echo "[dataload] plan: would run hooks/dataload-${RECON_ENV}.sh (confirm migrate-job + load reference data)"
+  else
+    echo "[dataload] plan: NO data-load wired for '${RECON_ENV}' yet -- would confirm the chart"
+    echo "[dataload]       migrate-job then load reference data. Provide hooks/dataload-${RECON_ENV}.sh"
+    echo "[dataload]       (or RECON_DATALOAD_CMD) before --apply; this stage fails closed without it."
+  fi
   echo "[dataload] OK (plan)"; exit 0
 fi
 
-[ -n "${RECON_MIGRATE_CMD:-}" ] || { echo "REAL FAILURE: RECON_MIGRATE_CMD unset -- refusing to declare ${RECON_ENV} ready with an unmigrated schema."; exit 1; }
-echo "[dataload] applying migrations"
-bash -c "${RECON_MIGRATE_CMD}" || { echo "REAL FAILURE: migrations failed"; exit 1; }
-
-if [ -n "${RECON_REFDATA_CMD:-}" ]; then
-  echo "[dataload] loading reference data"
-  bash -c "${RECON_REFDATA_CMD}" || { echo "REAL FAILURE: reference-data load failed"; exit 1; }
+# --apply: a real reconstitution. Refuse to declare the env 'ready' with no proven data load.
+if [ -n "$OVERRIDE" ]; then
+  echo "[dataload] running RECON_DATALOAD_CMD override"
+  bash -c "$OVERRIDE" || { echo "REAL FAILURE: RECON_DATALOAD_CMD failed"; exit 1; }
+elif [ -x "$HOOK" ]; then
+  echo "[dataload] running hooks/dataload-${RECON_ENV}.sh"
+  "$HOOK" || { echo "REAL FAILURE: dataload hook failed for ${RECON_ENV}"; exit 1; }
 else
-  echo "[dataload] no RECON_REFDATA_CMD set -- schema migrated, reference data skipped"
+  echo "REAL FAILURE: no data load wired for '${RECON_ENV}' -- refusing to declare it ready with"
+  echo "  unproven schema/reference data. Provide an executable hooks/dataload-${RECON_ENV}.sh"
+  echo "  (confirm the chart migrate-job completed, then load reference data), or RECON_DATALOAD_CMD."
+  exit 1
 fi
 echo "[dataload] OK"

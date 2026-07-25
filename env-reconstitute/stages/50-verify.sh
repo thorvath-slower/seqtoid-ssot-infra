@@ -19,6 +19,11 @@ if [ "${RECON_MODE}" = "apply" ]; then
   echo "[verify] GET ${RECON_SMOKE_URL}/ -> ${code}"
   case "$code" in 200|302|303) ;; *) echo "REAL FAILURE: ${RECON_ENV} not serving (HTTP ${code})"; exit 1;; esac
 else
-  echo "[verify] plan: would run platform-harness + smoke-probe the ${RECON_ENV} URL"
+  if [ -n "${RECON_SMOKE_URL:-}" ]; then
+    echo "[verify] plan: would run platform-harness + GET ${RECON_SMOKE_URL}/ (expect 200/302/303)"
+  else
+    echo "[verify] plan: platform-harness would run; NO smoke_url wired for '${RECON_ENV}' yet --"
+    echo "[verify]       set ${RECON_ENV}.smoke_url in config/envs.conf before --apply (fails closed without it)"
+  fi
 fi
 echo "[verify] OK"

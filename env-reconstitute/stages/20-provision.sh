@@ -12,9 +12,16 @@ for stack in $STACKS_FORWARD; do
   [ -d "$dir" ] || { echo "[provision] ${stack}: no such stack dir -- skipping"; continue; }
   echo "[provision] ${stack}"
   ( cd "$dir"
-    terraform init -input=false -reconfigure >/dev/null 2>&1 || { echo "REAL FAILURE: init ${stack}"; exit 1; }
+    INIT_ARGS="-input=false -reconfigure"
+    [ -n "${RECON_BACKEND_HCL:-}" ] && INIT_ARGS="${INIT_ARGS} -backend-config=${RECON_BACKEND_HCL}"
+    terraform init $INIT_ARGS >/dev/null 2>&1 || { echo "REAL FAILURE: init ${stack} (backend=${RECON_BACKEND_HCL:-stack-default})"; exit 1; }
     terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
     ARGS="-input=false -var=environment=${RECON_ENV} -var=single_nat=${RECON_SINGLE_NAT}"
+    # vpc_cidr + name_prefix apply to the foundation stack (it owns the VPC + names the resources).
+    if [ "$stack" = "state-foundation/foundation" ]; then
+      [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
+      [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+    fi
     if [ "${RECON_MODE}" = "apply" ]; then
       if [ "${RECON_APPLY_VIA_CI:-0}" = "1" ]; then
         echo "[provision] dispatching apply for ${stack} to CI (Rosetta wall)"

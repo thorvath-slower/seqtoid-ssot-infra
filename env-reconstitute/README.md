@@ -34,14 +34,16 @@ reconstitution harder, never easier.
 | Env | Posture | Gates required to `--apply` |
 |---|---|---|
 | **dev** | the playground -- enabled | one typed confirmation (`reconstitute dev`) |
+| **sandbox** | isolated rehearsal account -- enabled | one typed confirmation (`reconstitute sandbox`) |
 | **staging** | **HELD** while it is being refactored | *none reachable* -- `enabled=false` refuses even a plan |
 | **prod** | maximum guards | typed phrase (`REBUILD PRODUCTION`) + reason + verified backup + approval token + explicit understand-flag; and `aws_account` must be filled in first |
 
 The **account guard** runs for every env on any real action: it calls
 `aws sts get-caller-identity` and refuses unless the account matches the env's expected
-account (dev `491013321714`, staging `030998640247`, prod TBD). This is what stops you
-reconstituting the wrong environment because your AWS profile was pointed elsewhere -- no
-cross-account, ever. (`RECON_SKIP_ACCOUNT_CHECK=1` is allowed only for an offline plan.)
+account (dev `491013321714`, sandbox `941377154785`, staging `030998640247`, prod TBD). This
+is what stops you reconstituting the wrong environment because your AWS profile was pointed
+elsewhere -- no cross-account, ever. (`RECON_SKIP_ACCOUNT_CHECK=1` is allowed only for an
+offline plan.)
 
 Policy lives in `config/envs.conf`. Lifting staging's hold, or enabling a prod rebuild, is
 a single deliberate edit there -- never an accidental flag.
@@ -65,13 +67,54 @@ RECON_SKIP_ACCOUNT_CHECK=1   offline plan only -- skip the STS account guard
 20 provision   terraform apply, foundation before consumers (forward dep order);
                sizing from the env (single_nat etc.) so dev != prod with no code fork
 30 bootstrap   Argo app-of-apps -> the cluster syncs every workload
-40 dataload    schema migrations + reference data (an empty DB is not "ready")
+40 dataload    confirm the chart migrate-job + load reference data (an empty DB is not "ready")
 50 verify      platform-harness invariants + a live smoke probe ('/' not /health_check)
 ```
+
+Migrations are **chart-owned**: the seqtoid-web chart's `migrate-job` runs on Argo sync during
+`bootstrap`, so `dataload` confirms that job completed and then loads reference data (the part
+Argo does not do) via a per-env hook -- it does not re-run migrations itself.
 
 Each stage is idempotent: a halted run is fixed and re-run (optionally `--only "<stage> ..."`).
 A reconstitution that ends without a green `verify` is not a reconstitution -- it is a fresh
 outage, so `verify` is mandatory.
+
+## Wiring (per-env inputs, resolved from the SSOT)
+
+`bootstrap` / `dataload` / live `verify` each need a per-env input. These are **resolved from
+`config/envs.conf`** by `reconstitute.sh` -- the operator does not hand-pass them -- and an
+explicit `RECON_*` env var still overrides for a one-off. `make env-reconstitute ENV=<env> --list`
+prints what is wired.
+
+| Input | Config key | Env override | Unwired behaviour |
+|---|---|---|---|
+| app-of-apps root manifest | `<env>.appofapps_manifest` (absolute or workspace-relative) | `RECON_APPOFAPPS_MANIFEST` | `bootstrap` fails closed on `--apply` |
+| live smoke URL | `<env>.smoke_url` (probed at `/`) | `RECON_SMOKE_URL` | `verify` fails closed on `--apply` |
+| data load (migrate-job confirm + reference data) | `hooks/dataload-<env>.sh` (executable) | `RECON_DATALOAD_CMD` | `dataload` fails closed on `--apply` |
+
+dev's `appofapps_manifest` + `smoke_url` are wired; the dataload hook is authored when we do the
+live dev wiring. staging's `smoke_url` is set but its manifest waits on the refactor + roadmap 493.
+See `hooks/README.md` for the hook contract and `hooks/dataload.sh.example` for the shape.
+
+## sandbox -- the isolated rehearsal env
+
+`sandbox` (`idseq-support`, account `941377154785`) is a **separate account** used to rehearse the
+one-button spin-up, so a destructive reconstitution never runs against live dev while testers are on
+it. It has legacy artifacts we must not destroy; that is safe because **teardown/provision act on a
+terraform workspace named `sandbox`**, so terraform only ever touches what it manages in that
+workspace's state -- pre-existing artifacts are not in that state and are left alone.
+
+First use is **spin-up only** (no teardown), to prove provisioning without any destroy:
+
+```bash
+make env-reconstitute ENV=sandbox APPLY=1 ONLY="preflight provision bootstrap dataload verify"
+```
+
+Pre-flight before that first `--apply`: bootstrap a terraform state backend in the sandbox account
+(S3 + lock), give sandbox a non-overlapping VPC CIDR (dev is `10.132/16`), confirm the consumers
+stack name-spaces its global-unique S3 buckets by env/account, and put a seqtoid-web image in sandbox
+ECR. Until sandbox's app-of-apps root (`apps/sandbox`) and dataload hook exist, `bootstrap`/`dataload`
+fail closed on `--apply` (plan runs end-to-end).
 
 ## Honest state / not yet wired
 
@@ -79,9 +122,6 @@ outage, so `verify` is mandatory.
   and (for stacks that cannot apply on arm64 -- the "Rosetta wall") the CI apply path via
   `RECON_APPLY_VIA_CI=1`. This orchestrates the sanctioned mechanisms; it never calls
   `aws` mutate directly.
-- The `bootstrap`, `dataload`, and live `verify` steps require their wiring
-  (`RECON_APPOFAPPS_MANIFEST`, `RECON_MIGRATE_CMD`, `RECON_SMOKE_URL`) and fail closed
-  until provided -- they will not declare an env "ready" on a skipped step.
 - prod `aws_account` is intentionally blank; prod cannot be applied until it is filled in.
-- Built and to be proven on **dev** first, then the identical pipeline serves staging/prod
-  once those are unfrozen -- env parity by parameter.
+- Built and to be proven on **dev/sandbox** first, then the identical pipeline serves
+  staging/prod once those are unfrozen -- env parity by parameter.
