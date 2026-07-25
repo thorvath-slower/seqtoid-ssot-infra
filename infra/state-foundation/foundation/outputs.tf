@@ -69,7 +69,7 @@ output "eks_cluster_security_group_id" {
 
 # GitHub OIDC + account context.
 output "github_oidc_provider_arn" {
-  value = aws_iam_openid_connect_provider.github.arn
+  value = local.github_oidc_arn
 }
 output "region" {
   value = var.region

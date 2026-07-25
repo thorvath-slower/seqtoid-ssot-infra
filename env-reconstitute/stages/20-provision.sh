@@ -27,6 +27,7 @@ for stack in $STACKS_FORWARD; do
     # resources); pass them only to that stack so other stacks don't warn on undeclared vars.
     if [ "$stack" = "state-foundation/foundation" ]; then
       ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT}"
+      ARGS="${ARGS} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
       [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
       [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
     fi

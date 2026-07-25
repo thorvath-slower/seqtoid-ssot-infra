@@ -102,3 +102,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "create_github_oidc_provider" {
+  description = "Create the account-global GitHub Actions OIDC provider. Set false when the account already has one (a singleton per URL) -- the foundation then data-sources it. Default true (fresh account)."
+  type        = bool
+  default     = true
+}

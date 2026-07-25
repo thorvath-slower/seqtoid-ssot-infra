@@ -102,6 +102,9 @@ export RECON_VPC_CIDR="${RECON_VPC_CIDR:-$(policy "$ENV" vpc_cidr "")}"
 # fresh builds (sandbox, prod-preview) use `seqtoid` so the NEW resources carry the new naming scheme
 # without renaming any live object. Blank -> foundation default.
 export RECON_NAME_PREFIX="${RECON_NAME_PREFIX:-$(policy "$ENV" name_prefix "")}"
+# Whether the foundation creates the account-global GitHub OIDC provider (false = data-source the
+# existing one; needed where it already exists, e.g. sandbox's legacy account). Default true.
+export RECON_CREATE_GITHUB_OIDC="${RECON_CREATE_GITHUB_OIDC:-$(policy "$ENV" create_github_oidc true)}"
 export RECON_INFRA_DIR="${RECON_INFRA_DIR:-$(cd "${RECON_ROOT}/.." && pwd)/infra}"
 # Workspace root: the common parent of the sibling repos (seqtoid-ssot-infra, cypherid-web-infra,
 # seqtoid-web, ...). Used to resolve workspace-relative wiring paths like the app-of-apps manifest.
