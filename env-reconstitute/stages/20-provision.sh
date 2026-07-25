@@ -16,9 +16,11 @@ for stack in $STACKS_FORWARD; do
     [ -n "${RECON_BACKEND_HCL:-}" ] && INIT_ARGS="${INIT_ARGS} -backend-config=${RECON_BACKEND_HCL}"
     terraform init $INIT_ARGS >/dev/null 2>&1 || { echo "REAL FAILURE: init ${stack} (backend=${RECON_BACKEND_HCL:-stack-default})"; exit 1; }
     terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
-    ARGS="-input=false -var=environment=${RECON_ENV} -var=single_nat=${RECON_SINGLE_NAT}"
-    # vpc_cidr + name_prefix apply to the foundation stack (it owns the VPC + names the resources).
+    ARGS="-input=false -var=environment=${RECON_ENV}"
+    # single_nat_gateway + vpc_cidr + name_prefix are FOUNDATION vars (it owns the VPC + names the
+    # resources); pass them only to that stack so other stacks don't warn on undeclared vars.
     if [ "$stack" = "state-foundation/foundation" ]; then
+      ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT}"
       [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
       [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
     fi

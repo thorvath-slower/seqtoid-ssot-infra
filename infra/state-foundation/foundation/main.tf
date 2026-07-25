@@ -2,7 +2,7 @@
 # foundation/main.tf — the shared (cloud-edition) foundation
 # -----------------------------------------------------------------------------
 # Owns the long-lived infra every downstream CZ ID stack inherits: network, EKS,
-# the shared app KMS key, OpenBao's unseal infra, registries, GitHub-OIDC, and
+# the shared app KMS key, registries, GitHub-OIDC, and
 # the shared least-privilege roles. Everything here is published through
 # outputs.tf (the inheritance contract) and read via terraform_remote_state.
 # =============================================================================
@@ -105,14 +105,6 @@ module "eks" {
   tags                   = local.tags
 }
 
-module "openbao" {
-  source            = "./modules/openbao"
-  name              = local.name
-  oidc_provider_arn = module.eks.oidc_provider_arn
-  oidc_provider_url = module.eks.oidc_provider_url
-  tags              = local.tags
-}
-
 module "registries" {
   source           = "./modules/registries"
   name             = local.name
@@ -175,7 +167,7 @@ data "aws_iam_policy_document" "gha_deploy_perms" {
 }
 
 # --- external-secrets: IRSA role for the External Secrets Operator -----------
-# Used during the SM/SSM -> OpenBao migration window to read legacy secrets.
+# Reads legacy SecretsManager/SSM secrets into the cluster (External Secrets Operator).
 data "aws_iam_policy_document" "eso_assume" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]

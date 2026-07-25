@@ -38,9 +38,6 @@ output "shared_iam_role_arns" {
 output "kms_key_arn" {
   value = aws_kms_key.app.arn
 }
-output "openbao_address" {
-  value = module.openbao.address
-}
 
 # --- Registries / data -------------------------------------------------------
 output "ecr_registry_url" {
@@ -68,14 +65,6 @@ output "eks_oidc_provider_url" {
 }
 output "eks_cluster_security_group_id" {
   value = module.eks.cluster_security_group_id
-}
-
-# OpenBao auto-unseal infra (consumed by the secrets workstream).
-output "openbao_unseal_kms_key_arn" {
-  value = module.openbao.unseal_kms_key_arn
-}
-output "openbao_unseal_role_arn" {
-  value = module.openbao.unseal_role_arn
 }
 
 # GitHub OIDC + account context.
