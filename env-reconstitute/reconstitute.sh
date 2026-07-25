@@ -120,6 +120,10 @@ export RECON_APPOFAPPS_MANIFEST="${RECON_APPOFAPPS_MANIFEST:-$(policy "$ENV" app
 # The Argo AppProject the app-of-apps root declares (bootstrap applies it BEFORE the root, or Argo
 # rejects the root Application). Empty -> bootstrap skips it (env reuses an existing project).
 export RECON_APPPROJECT_MANIFEST="${RECON_APPPROJECT_MANIFEST:-$(policy "$ENV" appproject_manifest "")}"
+# App namespace + ServiceAccount bootstrap pre-creates (with the IRSA role) to break the fresh-namespace
+# migrate-hook/SA deadlock. Empty app_service_account -> bootstrap skips the pre-create.
+export RECON_APP_NAMESPACE="${RECON_APP_NAMESPACE:-$(policy "$ENV" app_namespace "")}"
+export RECON_APP_SERVICE_ACCOUNT="${RECON_APP_SERVICE_ACCOUNT:-$(policy "$ENV" app_service_account "")}"
 export RECON_SMOKE_URL="${RECON_SMOKE_URL:-$(policy "$ENV" smoke_url "")}"
 
 # Per-env terraform S3 backend config (each env's state in its OWN account -- no cross-account

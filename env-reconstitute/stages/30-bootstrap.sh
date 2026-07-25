@@ -50,6 +50,25 @@ if [ -x "$SEED_HOOK" ]; then
   "$SEED_HOOK" || { echo "REAL FAILURE: chamber-seed hook failed for ${RECON_ENV}"; exit 1; }
 fi
 
+# Pre-create the app namespace + ServiceAccount (with the IRSA role annotation) BEFORE the app-of-apps.
+# The chart's migrate PreSync HOOK runs as this SA, but the chart declares the SA as a Sync-PHASE
+# resource -- so on a brand-new namespace the hook deadlocks (PreSync waits for the SA; the SA is only
+# created in the Sync phase, which never starts until PreSync finishes). Seeding it here breaks the
+# deadlock; Argo adopts it on Sync (ServerSideApply). Skipped when app_service_account is unset.
+if [ -n "${RECON_APP_SERVICE_ACCOUNT:-}" ]; then
+  APP_NS="${RECON_APP_NAMESPACE:-seqtoid-${RECON_ENV}}"
+  APP_ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+  APP_ROLE_ARN="arn:aws:iam::${APP_ACCOUNT}:role/${RECON_NAME_PREFIX}-web-${RECON_ENV}"
+  echo "[bootstrap] pre-creating SA ${APP_NS}/${RECON_APP_SERVICE_ACCOUNT} (IRSA ${APP_ROLE_ARN})"
+  kubectl create namespace "$APP_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null \
+    || { echo "REAL FAILURE: creating namespace ${APP_NS}"; exit 1; }
+  kubectl -n "$APP_NS" create serviceaccount "$RECON_APP_SERVICE_ACCOUNT" --dry-run=client -o yaml | kubectl apply -f - >/dev/null \
+    || { echo "REAL FAILURE: creating serviceaccount ${RECON_APP_SERVICE_ACCOUNT}"; exit 1; }
+  kubectl -n "$APP_NS" annotate serviceaccount "$RECON_APP_SERVICE_ACCOUNT" \
+    "eks.amazonaws.com/role-arn=${APP_ROLE_ARN}" --overwrite >/dev/null \
+    || { echo "REAL FAILURE: annotating serviceaccount ${RECON_APP_SERVICE_ACCOUNT}"; exit 1; }
+fi
+
 # The app-of-apps root declares an AppProject (sandbox -> project: seqtoid). Argo REJECTS the root
 # Application if that project does not exist yet, so apply the project FIRST. Resolved like APPOFAPPS.
 APPPROJECT="${RECON_APPPROJECT_MANIFEST:-}"
