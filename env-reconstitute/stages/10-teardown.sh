@@ -23,12 +23,22 @@ for stack in $STACKS_REVERSE; do
       exit 1
     fi
     terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
+    # Destroy must be computed with the SAME vars as the apply, or terraform mis-plans -- e.g.
+    # create_github_oidc_provider=false keeps the account-global OIDC a DATA source (never destroyed);
+    # a wrong name_prefix/vpc_cidr would target the wrong names. Mirrors provision's foundation block.
+    ARGS="-input=false -var=environment=${RECON_ENV}"
+    if [ "$stack" = "state-foundation/foundation" ]; then
+      ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT}"
+      ARGS="${ARGS} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
+      [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
+      [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+    fi
     if [ "${RECON_MODE}" = "apply" ]; then
-      terraform destroy -input=false -auto-approve -var="environment=${RECON_ENV}" \
+      terraform destroy -auto-approve $ARGS \
         || { echo "REAL FAILURE: destroy ${stack}"; exit 1; }
     else
-      terraform plan -destroy -input=false -var="environment=${RECON_ENV}" \
-        | tail -5 || { echo "REAL FAILURE: destroy-plan ${stack}"; exit 1; }
+      terraform plan -destroy $ARGS | tail -8 \
+        || { echo "REAL FAILURE: destroy-plan ${stack}"; exit 1; }
     fi
   ) || exit 1
 done

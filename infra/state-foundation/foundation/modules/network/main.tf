@@ -35,10 +35,8 @@ resource "aws_vpc" "this" {
 
   tags = merge(local.tags, { Name = "${var.name}-vpc" })
 
-  # The shared VPC is foundational — never let a stray plan delete it.
-  lifecycle {
-    prevent_destroy = true
-  }
+  # No prevent_destroy -- env-reconstitute (guarded) is the sanctioned teardown path; prevent_destroy
+  # would hard-block it and cannot be made per-env. See the app KMS key note in foundation/main.tf.
 }
 
 # Lock down the VPC's default security group: no ingress, no egress, so nothing

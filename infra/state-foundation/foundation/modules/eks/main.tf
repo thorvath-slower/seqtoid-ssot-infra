@@ -71,9 +71,8 @@ resource "aws_eks_cluster" "this" {
 
   depends_on = [aws_iam_role_policy_attachment.cluster]
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  # No prevent_destroy -- env-reconstitute (guarded) is the sanctioned teardown path; prevent_destroy
+  # would hard-block it and cannot be made per-env. See the app KMS key note in foundation/main.tf.
 }
 
 # --- IRSA OIDC provider -------------------------------------------------------

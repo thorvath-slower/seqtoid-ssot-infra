@@ -58,9 +58,10 @@ resource "aws_kms_key" "app" {
     }]
   })
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  # No prevent_destroy: env-reconstitute must be able to tear down + rebuild this foundation, and
+  # prevent_destroy (which can't be made per-env -- it must be a literal) would hard-block the
+  # sanctioned teardown. The reconstitute guard gauntlet (typed phrase / understand-flag / prod's
+  # full gauntlet + blank prod account) is the protection; a rebuilt env gets a fresh key.
 }
 
 resource "aws_kms_alias" "app" {
