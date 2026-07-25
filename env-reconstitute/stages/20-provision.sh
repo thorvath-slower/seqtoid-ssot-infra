@@ -5,7 +5,11 @@
 set -euo pipefail
 echo "[provision] env=${RECON_ENV} single_nat=${RECON_SINGLE_NAT} mode=${RECON_MODE}"
 
-STACKS_FORWARD="state-foundation/foundation state-foundation/consumers/seqtoid-web"
+# Foundation only for now. consumers/seqtoid-web is a remote-state-reader STUB that creates nothing
+# and has its own required vars (state_bucket) + no `environment` var, so it is not part of the
+# working one-button yet. Re-add it here once it holds real app-consumer infra AND its var wiring
+# (state_bucket, etc.) is plumbed through provision. The app layer otherwise lives in web-infra.
+STACKS_FORWARD="state-foundation/foundation"
 
 for stack in $STACKS_FORWARD; do
   dir="${RECON_INFRA_DIR}/${stack}"

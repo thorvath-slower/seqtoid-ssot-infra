@@ -5,7 +5,9 @@ set -euo pipefail
 echo "[teardown] env=${RECON_ENV} mode=${RECON_MODE}"
 
 # Consumers depend on the foundation, so they come down first.
-STACKS_REVERSE="state-foundation/consumers/seqtoid-web state-foundation/foundation"
+# Foundation only (mirrors provision). consumers/seqtoid-web is a stub that creates nothing; re-add
+# it here (before foundation) once it manages real infra.
+STACKS_REVERSE="state-foundation/foundation"
 
 for stack in $STACKS_REVERSE; do
   dir="${RECON_INFRA_DIR}/${stack}"
