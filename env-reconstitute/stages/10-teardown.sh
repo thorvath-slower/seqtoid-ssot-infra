@@ -6,7 +6,7 @@ echo "[teardown] env=${RECON_ENV} mode=${RECON_MODE}"
 
 # Consumers depend on the foundation, so they come down first.
 # Reverse of provision: addons come down first (they run ON the cluster), then the foundation.
-STACKS_REVERSE="state-foundation/addons state-foundation/foundation"
+STACKS_REVERSE="state-foundation/addons state-foundation/data state-foundation/foundation"
 
 for stack in $STACKS_REVERSE; do
   dir="${RECON_INFRA_DIR}/${stack}"
@@ -32,7 +32,7 @@ for stack in $STACKS_REVERSE; do
         [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
         ;;
-      state-foundation/addons)
+      state-foundation/addons | state-foundation/data)
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
         ;;
     esac

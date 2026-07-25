@@ -8,7 +8,7 @@ echo "[provision] env=${RECON_ENV} single_nat=${RECON_SINGLE_NAT} mode=${RECON_M
 # foundation (network / EKS / KMS / ECR / IAM), then addons (platform addons via
 # eks-blueprints-addons installed onto the foundation's cluster). consumers/seqtoid-web stays OUT (a
 # remote-state stub that creates nothing + has unwired vars); the app layer lives in web-infra.
-STACKS_FORWARD="state-foundation/foundation state-foundation/addons"
+STACKS_FORWARD="state-foundation/foundation state-foundation/data state-foundation/addons"
 
 for stack in $STACKS_FORWARD; do
   dir="${RECON_INFRA_DIR}/${stack}"
@@ -34,7 +34,7 @@ for stack in $STACKS_FORWARD; do
         [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
         ;;
-      state-foundation/addons)
+      state-foundation/addons | state-foundation/data)
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
         ;;
     esac
