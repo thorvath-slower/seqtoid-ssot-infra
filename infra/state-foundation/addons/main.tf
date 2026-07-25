@@ -66,11 +66,24 @@ module "addons" {
   # karpenter is deliberately left OFF for now (the foundation already has a managed nodegroup;
   # add it in a follow-up with its NodePool/NodeClass + SQS interruption).
   enable_aws_load_balancer_controller = true
-  enable_cert_manager                 = true
-  enable_external_dns                 = true
-  enable_metrics_server               = true
-  enable_argo_rollouts                = true
-  enable_argocd                       = true
+  # Disable the LBC SERVICE mutator webhook. By default LBC registers a mutating webhook on ALL
+  # Service creations (failurePolicy=Fail); while the LBC pods are still starting, that webhook has
+  # no endpoints, so every other addon that creates a Service (cert-manager, etc.) fails with
+  # "no endpoints available for service aws-load-balancer-webhook-service". We use ingress -> ALB,
+  # not LoadBalancer-type Services, so this webhook is unneeded -- turning it off removes the race.
+  aws_load_balancer_controller = {
+    set = [
+      {
+        name  = "enableServiceMutatorWebhook"
+        value = "false"
+      }
+    ]
+  }
+  enable_cert_manager   = true
+  enable_external_dns   = true
+  enable_metrics_server = true
+  enable_argo_rollouts  = true
+  enable_argocd         = true
 
   external_dns_route53_zone_arns = var.external_dns_zone_arns
 
