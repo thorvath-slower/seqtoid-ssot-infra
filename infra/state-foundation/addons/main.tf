@@ -29,6 +29,32 @@ data "aws_eks_cluster_auth" "this" {
 locals {
   oidc_issuer_host  = replace(data.aws_eks_cluster.this.identity[0].oidc[0].issuer, "https://", "")
   oidc_provider_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/${local.oidc_issuer_host}"
+
+  # external-dns: distinct TXT owner per cluster; cross-account when an assume-role ARN is set.
+  external_dns_txt_owner     = coalesce(var.external_dns_txt_owner_id, "${var.name_prefix}-${var.environment}")
+  external_dns_cross_account = var.external_dns_assume_role_arn != ""
+  external_dns_values = yamlencode({
+    provider      = "aws"
+    policy        = var.external_dns_policy
+    txtOwnerId    = local.external_dns_txt_owner
+    txtPrefix     = "extdns-"
+    domainFilters = var.external_dns_domain == "" ? [] : [var.external_dns_domain]
+    zoneIdFilters = var.external_dns_zone_id_filters
+    # When cross-account, external-dns assumes the prod writer role; else it uses its local IRSA creds.
+    aws = merge({ region = var.region }, local.external_dns_cross_account ? { assumeRoleArn = var.external_dns_assume_role_arn } : {})
+  })
+}
+
+# Cross-account only: lets the external-dns IRSA role assume the prod DNS-writer role. Merged into the
+# external-dns IRSA policy via external_dns.source_policy_documents below.
+data "aws_iam_policy_document" "external_dns_assume" {
+  count = local.external_dns_cross_account ? 1 : 0
+  statement {
+    sid       = "AssumeCrossAccountDnsWriter"
+    effect    = "Allow"
+    actions   = ["sts:AssumeRole"]
+    resources = [var.external_dns_assume_role_arn]
+  }
 }
 
 provider "kubernetes" {
@@ -96,6 +122,21 @@ module "addons" {
   enable_argocd         = true
 
   external_dns_route53_zone_arns = var.external_dns_zone_arns
+
+  # external-dns: DETERMINISTIC IRSA role name (role_name_use_prefix=false) so the prod DNS-writer
+  # role can trust it by exact ARN (arn:aws:iam::<acct>:role/<prefix>-<env>-external-dns). The values
+  # set the domain/zone filters, upsert-only policy, per-cluster TXT owner, and -- cross-account only --
+  # the assume-role ARN. source_policy_documents adds sts:AssumeRole on the prod writer role.
+  external_dns = merge(
+    {
+      role_name            = "${var.name_prefix}-${var.environment}-external-dns"
+      role_name_use_prefix = false
+      values               = [local.external_dns_values]
+    },
+    local.external_dns_cross_account ? {
+      source_policy_documents = [data.aws_iam_policy_document.external_dns_assume[0].json]
+    } : {}
+  )
 
   tags = {
     Environment = var.environment
