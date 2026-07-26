@@ -176,6 +176,26 @@ data "aws_iam_policy_document" "perms" {
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
     resources = ["${aws_s3_bucket.samples.arn}/*"]
   }
+  # Reference data (pre-built NT/NR indexes + taxon-lineage slices) -- READ ONLY, reused not rebuilt.
+  # Lets taxon-load + Batch pipeline jobs pull the reference data from the existing bucket(s).
+  dynamic "statement" {
+    for_each = length(var.reference_bucket_names) > 0 ? [1] : []
+    content {
+      sid       = "ReferenceBucketsList"
+      effect    = "Allow"
+      actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+      resources = [for b in var.reference_bucket_names : "arn:${local.partition}:s3:::${b}"]
+    }
+  }
+  dynamic "statement" {
+    for_each = length(var.reference_bucket_names) > 0 ? [1] : []
+    content {
+      sid       = "ReferenceBucketsRead"
+      effect    = "Allow"
+      actions   = ["s3:GetObject"]
+      resources = [for b in var.reference_bucket_names : "arn:${local.partition}:s3:::${b}/*"]
+    }
+  }
   # Step Functions: dispatch + track pipeline runs. The real state-machine ARNs live in
   # workflow-infra and may not exist during a lean rehearsal; scope to the account's SFNs for now.
   statement {

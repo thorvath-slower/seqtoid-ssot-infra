@@ -58,3 +58,12 @@ variable "extra_tags" {
   type    = map(string)
   default = {}
 }
+
+# Reference-data buckets the app + pipeline READ (the pre-built NT/NR indexes + taxon-lineage slices --
+# reused in place, never rebuilt). Default = the same-account seqtoid/cypherid reference buckets. Grant
+# read here so taxon-load + Batch jobs can pull the reference data. Cross-account reference buckets (e.g.
+# prod's czid-public-references) additionally need a bucket policy on the owning side.
+variable "reference_bucket_names" {
+  type    = list(string)
+  default = ["seqtoid-public-references", "cypherid-public-references-dev-941377154785"]
+}
