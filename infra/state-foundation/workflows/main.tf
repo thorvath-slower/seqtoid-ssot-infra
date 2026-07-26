@@ -20,8 +20,9 @@ data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
 locals {
-  name       = "${var.name_prefix}-${var.environment}" # seqtoid-sandbox
-  app_name   = "${var.name_prefix}-swipe-${var.environment}"
+  name = "${var.name_prefix}-${var.environment}" # seqtoid-sandbox
+  # swipe asset namespace -- MUST match db:seed's hardcoded idseq-swipe-<env> (see variables.tf).
+  app_name   = coalesce(var.swipe_app_name, "idseq-swipe-${var.environment}")
   account_id = data.aws_caller_identity.current.account_id
   partition  = data.aws_partition.current.partition
   # The app stack's samples bucket + this stack's workflows bucket are the pipeline workspace.

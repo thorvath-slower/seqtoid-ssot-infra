@@ -12,6 +12,16 @@ variable "environment" {
   default = "sandbox"
 }
 
+# The swipe namespace = the app's HARDCODED expectation. db:seed (lib/seed_resources/app_configs.rb)
+# builds the pipeline SFN ARNs as arn:...:stateMachine:idseq-swipe-<env>-{short-read-mngs,default}-wdl,
+# so the swipe state machines MUST be named idseq-swipe-<env>-* or dispatch hits StateMachineDoesNotExist
+# (#385). Empty -> idseq-swipe-<env>. The fresh-seqtoid rename (seqtoid-swipe-*) requires a matching
+# db:seed change in the app first.
+variable "swipe_app_name" {
+  type    = string
+  default = ""
+}
+
 # AWS Batch compute sizing. Lean for a rehearsal: spot floor 0 (scale to zero when idle == ~free),
 # a modest ceiling. Real metagenomics stages need big-memory r5d instances -- raise the ceiling +
 # stage_memory to run full-size samples.

@@ -86,6 +86,11 @@ put AWS_ACCOUNT_ID     String       "$ACCOUNT"
 put AWS_REGION         String       "$REGION"
 put SERVER_DOMAIN      String       "$DOMAIN"
 put BASEURL            String       "https://${DOMAIN}"
+# Reference + workflows buckets: repoint off the stale legacy pointers to the same-account buckets the
+# IRSA can read. seqtoid-public-references holds the full reference tree incl. ncbi-indexes-prod/<ver>/
+# + the taxon slice, so taxon-load + the pipeline read it same-account (no cross-account, no rebuild).
+put S3_DATABASE_BUCKET  String      "${RECON_REFERENCE_BUCKET:-seqtoid-public-references}"
+put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
 # OpenSearch: repoint ES/heatmap off the stale legacy pointers when the domain exists.
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
   put ES_ADDRESS         String       "https://${ES_ENDPOINT}"
