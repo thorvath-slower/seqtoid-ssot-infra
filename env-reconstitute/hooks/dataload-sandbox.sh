@@ -67,7 +67,19 @@ confirm_job() {
 }
 
 # migrate: always required -- an unmigrated schema is never 'ready'.
-MIGRATE_JOB="$(find_job '-migrate' migrate)"
+# The migrate job is a chart PreSync HOOK, created only when the CHILD app (seqtoid-web) starts
+# syncing -- which happens AFTER the app-of-apps ROOT reports Synced (what the bootstrap stage waits
+# on). So on a fresh env it usually does not exist yet the instant this hook runs. Poll for it to
+# appear before confirming, instead of failing immediately (RECON_MIGRATE_APPEAR_TIMEOUT, default 300s).
+MIGRATE_JOB=""
+appear_elapsed=0
+while [ "$appear_elapsed" -lt "${RECON_MIGRATE_APPEAR_TIMEOUT:-300}" ]; do
+  MIGRATE_JOB="$(find_job '-migrate' migrate)"
+  [ -n "$MIGRATE_JOB" ] && break
+  echo "[dataload-sandbox] migrate Job not present yet (child app still syncing) -- waiting ${appear_elapsed}s"
+  sleep 10
+  appear_elapsed=$((appear_elapsed + 10))
+done
 confirm_job "$MIGRATE_JOB" "migrate" yes
 
 # taxon-load: required unless the chart disabled it (taxonLoad.enabled=false). A sandbox env that
