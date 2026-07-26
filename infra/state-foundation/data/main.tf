@@ -236,13 +236,16 @@ resource "aws_opensearch_domain" "heatmap" {
     tls_security_policy = "Policy-Min-TLS-1-2-2019-07"
   }
 
-  # VPC + SG restrict network access; allow es:* to the account within that boundary (no fine-grained
-  # auth -- the app + lambdas reach the domain over the VPC endpoint with their IAM roles).
+  # OPEN access policy (Principal "*"), exactly like the legacy + dev heatmap domains: the app connects
+  # with a PLAIN, UNSIGNED Elasticsearch client (app/helpers/elasticsearch_query_helper.rb), so an
+  # IAM-principal policy would 403 every request. The VPC + SG (443 from the VPC CIDR only) ARE the
+  # security boundary here -- nothing outside the VPC can reach the domain. (checkov CKV_AWS_* will flag
+  # the open policy; it is the required pattern for a VPC domain with unsigned clients -- baseline it.)
   access_policies = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect    = "Allow"
-      Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+      Principal = { AWS = "*" }
       Action    = "es:*"
       Resource  = "arn:${local.partition}:es:${var.region}:${local.account_id}:domain/${local.name}-heatmap-es/*"
     }]
