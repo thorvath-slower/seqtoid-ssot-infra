@@ -39,9 +39,14 @@ locals {
     txtOwnerId    = local.external_dns_txt_owner
     txtPrefix     = "extdns-"
     domainFilters = var.external_dns_domain == "" ? [] : [var.external_dns_domain]
-    zoneIdFilters = var.external_dns_zone_id_filters
-    # When cross-account, external-dns assumes the prod writer role; else it uses its local IRSA creds.
-    aws = merge({ region = var.region }, local.external_dns_cross_account ? { assumeRoleArn = var.external_dns_assume_role_arn } : {})
+    # The pinned external-dns chart (1.14.3) does NOT translate `zoneIdFilters` or `aws.assumeRoleArn`
+    # into CLI flags (only domainFilters/policy/txt* render), so pass those two as RAW extraArgs --
+    # proven live 2026-07-25 (without them external-dns looks in the LOCAL account, finds no seqtoid.org
+    # zone, and creates nothing). Region comes from the pod's AWS_DEFAULT_REGION (IRSA); no aws block.
+    extraArgs = concat(
+      [for z in var.external_dns_zone_id_filters : "--zone-id-filter=${z}"],
+      local.external_dns_cross_account ? ["--aws-assume-role=${var.external_dns_assume_role_arn}"] : [],
+    )
   })
 }
 
