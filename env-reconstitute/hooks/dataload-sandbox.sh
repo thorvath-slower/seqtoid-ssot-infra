@@ -49,7 +49,7 @@ confirm_job() {
     return 0
   fi
   echo "[dataload-sandbox] waiting for ${job} to complete"
-  if kubectl -n "$NS" wait --for=condition=complete "$job" --timeout="${RECON_DATALOAD_JOB_TIMEOUT:-1800s}" 2>/dev/null; then
+  if kubectl -n "$NS" wait --for=condition=complete "$job" --timeout="${RECON_DATALOAD_JOB_TIMEOUT:-5400s}" 2>/dev/null; then
     echo "[dataload-sandbox] ${name} completed"
   else
     # A Job can be Complete-but-already-reaped, or Failed. Distinguish via status.
