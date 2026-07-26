@@ -34,6 +34,39 @@ variable "db_instance_count" {
   type    = number
   default = 1
 }
+# Restore Aurora FROM a snapshot (with data) instead of creating an empty cluster. Empty -> fresh empty
+# cluster (migrate builds the schema). Set -> the cluster is restored from this snapshot, carrying its
+# schema + reference data (taxon_lineages, app_configs, host_genomes), avoiding a multi-hour rebuild.
+# Same-account snapshots restore directly; cross-account encrypted snapshots need the KMS key shared +
+# a copy first. On restore, RDS uses the snapshot's database_name + master_username (see main.tf).
+variable "db_snapshot_identifier" {
+  type    = string
+  default = ""
+}
+
+# --- OpenSearch (taxon heatmap) ----------------------------------------------
+# Matches the legacy/dev heatmap domains (OpenSearch_2.7, t3.small.search) for app + snapshot-restore
+# compatibility. Empty engine -> domain not created (defer). Single node by default (lean rehearsal).
+variable "opensearch_enabled" {
+  type    = bool
+  default = true
+}
+variable "opensearch_engine_version" {
+  type    = string
+  default = "OpenSearch_2.7"
+}
+variable "opensearch_instance_type" {
+  type    = string
+  default = "t3.small.search"
+}
+variable "opensearch_instance_count" {
+  type    = number
+  default = 1
+}
+variable "opensearch_volume_gb" {
+  type    = number
+  default = 16
+}
 
 # --- Redis -------------------------------------------------------------------
 variable "redis_engine_version" {

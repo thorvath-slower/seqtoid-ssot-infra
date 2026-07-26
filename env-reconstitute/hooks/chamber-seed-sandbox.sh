@@ -66,13 +66,18 @@ WRITER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region 
 READER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].ReaderEndpoint' --output text)"
 SECRET_ARN="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].MasterUserSecret.SecretArn' --output text)"
 DB_PW="$(aws secretsmanager get-secret-value --secret-id "$SECRET_ARN" --region "$REGION" --query 'SecretString' --output text | python3 -c 'import sys,json; print(json.load(sys.stdin)["password"])')"
+# Read the ACTUAL master username from the cluster (a snapshot-restored cluster keeps the snapshot's
+# master user, which may differ from the fresh default) so DB_USERNAME always matches.
+MASTER_USER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].MasterUsername' --output text)"
 REDIS="$(aws elasticache describe-replication-groups --replication-group-id "${NAME}-redis" --region "$REGION" --query 'ReplicationGroups[0].NodeGroups[0].PrimaryEndpoint.Address' --output text)"
+# OpenSearch heatmap domain (if the data stack created it) -- repoint ES_ADDRESS off the stale legacy.
+ES_ENDPOINT="$(aws opensearch describe-domain --domain-name "${NAME}-heatmap-es" --region "$REGION" --query 'DomainStatus.Endpoints.vpc' --output text 2>/dev/null)"
 
 echo "[chamber-seed] repointing DB=${WRITER} redis=${REDIS} bucket=${NAME}-samples domain=${DOMAIN}"
 put RDS_ADDRESS        String       "$WRITER"
 put RDS_READER_ADDRESS String       "$READER"
 put DB_NAME            String       "${RECON_DB_NAME:-idseq}"
-put DB_USERNAME        String       "${RECON_DB_USERNAME:-idseqmaster}"
+put DB_USERNAME        String       "$MASTER_USER"
 put DB_PASSWORD        SecureString  "$DB_PW"
 put db_password        SecureString  "$DB_PW"      # legacy lowercase key some code paths read
 put REDISCLOUD_URL     String       "redis://${REDIS}:6379"
@@ -81,6 +86,11 @@ put AWS_ACCOUNT_ID     String       "$ACCOUNT"
 put AWS_REGION         String       "$REGION"
 put SERVER_DOMAIN      String       "$DOMAIN"
 put BASEURL            String       "https://${DOMAIN}"
+# OpenSearch: repoint ES/heatmap off the stale legacy pointers when the domain exists.
+if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
+  put ES_ADDRESS         String       "https://${ES_ENDPOINT}"
+  put HEATMAP_ES_ADDRESS String       "https://${ES_ENDPOINT}"
+fi
 
 echo "[chamber-seed] OK -- ${DST}/* seeded (cloned base + fresh infra pointers)."
 echo "[chamber-seed] NOTE: ES_ADDRESS/HEATMAP_ES_ADDRESS + SFN/graphql/workflows keys still point at"

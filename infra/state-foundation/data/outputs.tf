@@ -22,3 +22,10 @@ output "redis_primary_endpoint" {
   description = "Redis primary endpoint (REDIS host)."
   value       = aws_elasticache_replication_group.redis.primary_endpoint_address
 }
+output "opensearch_endpoint" {
+  description = "OpenSearch heatmap domain VPC endpoint (ES_ADDRESS / HEATMAP_ES_ADDRESS)."
+  value       = var.opensearch_enabled ? aws_opensearch_domain.heatmap[0].endpoint : ""
+}
+output "opensearch_domain_name" {
+  value = var.opensearch_enabled ? aws_opensearch_domain.heatmap[0].domain_name : ""
+}

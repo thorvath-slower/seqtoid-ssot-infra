@@ -3,17 +3,23 @@
 #
 # Reads the foundation (VPC / private subnets / app KMS key) by name via data sources -- no
 # remote_state, so no state_bucket coupling. Creates Aurora MySQL 8 (the app HARD-REQUIRES MySQL 8:
-# ROW_NUMBER) and a Redis replication group, both private + SG-restricted to the VPC CIDR.
-#
-# OpenSearch (the taxon heatmap) is a heavier follow-up (a domain takes ~15 min); not in this stack yet.
+# ROW_NUMBER), a Redis replication group, and the OpenSearch heatmap domain -- all private +
+# SG-restricted to the VPC CIDR. Aurora can restore FROM a snapshot (db_snapshot_identifier) to carry
+# reference data instead of rebuilding it; OpenSearch is stood up here and its index loaded by a
+# separate data-seed step.
 # =============================================================================
 
 provider "aws" {
   region = var.region
 }
 
+data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
+
 locals {
-  name = "${var.name_prefix}-${var.environment}" # seqtoid-sandbox
+  name       = "${var.name_prefix}-${var.environment}" # seqtoid-sandbox
+  account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
   tags = {
     Environment = var.environment
     ManagedBy   = "terraform"
@@ -68,14 +74,23 @@ resource "aws_security_group" "aurora" {
   tags = local.tags
 }
 
+locals {
+  # Restore from a snapshot when one is given; else create a fresh empty cluster.
+  db_restore = var.db_snapshot_identifier != ""
+}
+
 resource "aws_rds_cluster" "aurora" {
   cluster_identifier = local.name
   engine             = "aurora-mysql"
   engine_version     = var.db_engine_version
-  database_name      = var.db_name
-  master_username    = var.db_username
-  # Let RDS create + manage the master password in Secrets Manager (matches the legacy
-  # rds-db-credentials pattern; no plaintext password in state/config).
+  # On restore, RDS uses the SNAPSHOT's database_name + master_username -- setting them would perpetually
+  # diff, so null them out and restore instead. On a fresh create, set them.
+  database_name       = local.db_restore ? null : var.db_name
+  master_username     = local.db_restore ? null : var.db_username
+  snapshot_identifier = local.db_restore ? var.db_snapshot_identifier : null
+  # RDS-managed master password in Secrets Manager (no plaintext in state/config). On restore RDS rotates
+  # to a fresh managed password; the chamber-seed reads it (and the actual master username) from the
+  # cluster, so DB creds auto-match whatever the snapshot carried.
   manage_master_user_password = true
 
   db_subnet_group_name   = aws_db_subnet_group.aurora.name
@@ -90,6 +105,11 @@ resource "aws_rds_cluster" "aurora" {
   apply_immediately               = true
   copy_tags_to_snapshot           = true
   enabled_cloudwatch_logs_exports = ["error", "slowquery"]
+
+  # snapshot_identifier is a restore-time input only; ignore drift so re-runs don't try to re-restore.
+  lifecycle {
+    ignore_changes = [snapshot_identifier]
+  }
 
   tags = local.tags
 }
@@ -152,4 +172,81 @@ resource "aws_elasticache_replication_group" "redis" {
 
   apply_immediately = true
   tags              = local.tags
+}
+
+# =============================================================================
+# OpenSearch (taxon heatmap ES) -- VPC-attached, in the foundation's private subnets.
+#
+# Matches the legacy/dev heatmap domains (OpenSearch_2.7) for app + snapshot-restore compatibility. The
+# INDEX DATA is loaded separately (a data-seed step: snapshot-restore from a legacy/dev domain, or
+# reindex from Aurora's taxon_lineages) -- this stack just stands up the domain. Single-node by default
+# (lean rehearsal); set opensearch_instance_count > 1 for a zone-aware multi-node domain.
+# =============================================================================
+resource "aws_security_group" "opensearch" {
+  count       = var.opensearch_enabled ? 1 : 0
+  name        = "${local.name}-opensearch"
+  description = "OpenSearch HTTPS access from within the VPC"
+  vpc_id      = data.aws_vpc.this.id
+  ingress {
+    description = "HTTPS from the VPC (app pods + VPC-attached lambdas)"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = [data.aws_vpc.this.cidr_block]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  tags = local.tags
+}
+
+resource "aws_opensearch_domain" "heatmap" {
+  count          = var.opensearch_enabled ? 1 : 0
+  domain_name    = "${local.name}-heatmap-es" # seqtoid-sandbox-heatmap-es
+  engine_version = var.opensearch_engine_version
+
+  cluster_config {
+    instance_type          = var.opensearch_instance_type
+    instance_count         = var.opensearch_instance_count
+    zone_awareness_enabled = var.opensearch_instance_count > 1
+  }
+
+  ebs_options {
+    ebs_enabled = true
+    volume_size = var.opensearch_volume_gb
+    volume_type = "gp3"
+  }
+
+  # Single-node -> one private subnet; multi-node zone-aware -> two.
+  vpc_options {
+    subnet_ids         = slice(data.aws_subnets.private.ids, 0, var.opensearch_instance_count > 1 ? 2 : 1)
+    security_group_ids = [aws_security_group.opensearch[0].id]
+  }
+
+  encrypt_at_rest {
+    enabled    = true
+    kms_key_id = data.aws_kms_key.app.arn
+  }
+  node_to_node_encryption { enabled = true }
+  domain_endpoint_options {
+    enforce_https       = true
+    tls_security_policy = "Policy-Min-TLS-1-2-2019-07"
+  }
+
+  # VPC + SG restrict network access; allow es:* to the account within that boundary (no fine-grained
+  # auth -- the app + lambdas reach the domain over the VPC endpoint with their IAM roles).
+  access_policies = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+      Action    = "es:*"
+      Resource  = "arn:${local.partition}:es:${var.region}:${local.account_id}:domain/${local.name}-heatmap-es/*"
+    }]
+  })
+
+  tags = local.tags
 }
