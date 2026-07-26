@@ -101,7 +101,10 @@ data "aws_iam_policy_document" "batch_job" {
   }
 }
 resource "aws_iam_policy" "batch_job" {
-  name   = "${local.app_name}-batch-job"
+  # NOT "${app_name}-batch-job": the swipe module already creates a policy by THAT name
+  # (module.swipe...batch_job.aws_iam_policy.swipe_batch_main_job) -> EntityAlreadyExists collision.
+  # This is our EXTRA policy (reference-bucket + Chamber read), attached alongside via job_policy_arns.
+  name   = "${local.app_name}-refs"
   policy = data.aws_iam_policy_document.batch_job.json
   tags   = local.tags
 }
