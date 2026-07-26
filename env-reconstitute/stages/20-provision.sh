@@ -10,7 +10,7 @@ echo "[provision] env=${RECON_ENV} single_nat=${RECON_SINGLE_NAT} mode=${RECON_M
 # eks-blueprints-addons installed onto the foundation's cluster). app is pure AWS (no helm), so it
 # runs before addons; the app WORKLOADS are deployed later by the bootstrap stage (Argo). The
 # consumers/seqtoid-web stub stays OUT (a remote-state stub that creates nothing + has unwired vars).
-STACKS_FORWARD="state-foundation/foundation state-foundation/data state-foundation/app state-foundation/workflows state-foundation/addons"
+STACKS_FORWARD="state-foundation/foundation state-foundation/data state-foundation/app state-foundation/addons state-foundation/workflows"
 
 for stack in $STACKS_FORWARD; do
   dir="${RECON_INFRA_DIR}/${stack}"

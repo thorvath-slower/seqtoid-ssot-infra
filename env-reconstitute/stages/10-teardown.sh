@@ -6,7 +6,7 @@ echo "[teardown] env=${RECON_ENV} mode=${RECON_MODE}"
 
 # Consumers depend on the foundation, so they come down first.
 # Reverse of provision (foundation -> data -> app -> addons): addons first, then app, data, foundation.
-STACKS_REVERSE="state-foundation/addons state-foundation/workflows state-foundation/app state-foundation/data state-foundation/foundation"
+STACKS_REVERSE="state-foundation/workflows state-foundation/addons state-foundation/app state-foundation/data state-foundation/foundation"
 
 for stack in $STACKS_REVERSE; do
   dir="${RECON_INFRA_DIR}/${stack}"
