@@ -59,12 +59,16 @@ data "aws_security_group" "swipe_batch" {
 # --- Aligner launch template: identical NVMe-scratch host setup as swipe's main hosts ---------------
 # Reuse swipe's container_instance_user_data verbatim (RAID the instance-store NVMe -> mount at /mnt ->
 # Docker data-root on /mnt -> full-disk self-terminate). Same base64/cloud-boothook packaging swipe uses.
+# Vendored byte-identical from swipe/terraform/modules/swipe-sfn-batch-queue/container_instance_user_data
+# (kept in sync with the module.swipe git-ref pin above) so the stack has no sibling-checkout dependency:
+# a git-ref module source does not expose its files to file(), and reconstitute/CI both run without a
+# local swipe clone. Re-copy files/container_instance_user_data when the swipe ref is bumped.
 data "cloudinit_config" "aligner" {
   gzip = false
   part {
     filename     = "container_instance_user_data"
     content_type = "text/cloud-boothook; charset=\"us-ascii\""
-    content      = replace(file("${path.module}/../../../../swipe/terraform/modules/swipe-sfn-batch-queue/container_instance_user_data"), "MINIWDL_DIR", "/mnt")
+    content      = replace(file("${path.module}/files/container_instance_user_data"), "MINIWDL_DIR", "/mnt")
   }
 }
 resource "aws_launch_template" "aligner" {
