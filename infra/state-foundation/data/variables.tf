@@ -51,6 +51,16 @@ variable "opensearch_enabled" {
   type    = bool
   default = true
 }
+
+# Whether THIS (data) stack owns the OpenSearch heatmap domain. Default true keeps the historical
+# behavior for any env whose domain still lives here. Set false for envs that moved the domain to the
+# dedicated persistent `search` stack (sandbox reconstitute: the reconstitute passes this so the fast
+# path can keep the domain + its index up across an ephemeral data re-spin). When false, data/ manages
+# only Aurora + Redis; search/ owns the domain (same name, so chamber-seed resolves it unchanged).
+variable "manage_opensearch" {
+  type    = bool
+  default = true
+}
 variable "opensearch_engine_version" {
   type    = string
   default = "OpenSearch_2.7"

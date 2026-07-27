@@ -183,7 +183,7 @@ resource "aws_elasticache_replication_group" "redis" {
 # (lean rehearsal); set opensearch_instance_count > 1 for a zone-aware multi-node domain.
 # =============================================================================
 resource "aws_security_group" "opensearch" {
-  count       = var.opensearch_enabled ? 1 : 0
+  count       = var.opensearch_enabled && var.manage_opensearch ? 1 : 0
   name        = "${local.name}-opensearch"
   description = "OpenSearch HTTPS access from within the VPC"
   vpc_id      = data.aws_vpc.this.id
@@ -204,7 +204,7 @@ resource "aws_security_group" "opensearch" {
 }
 
 resource "aws_opensearch_domain" "heatmap" {
-  count          = var.opensearch_enabled ? 1 : 0
+  count          = var.opensearch_enabled && var.manage_opensearch ? 1 : 0
   domain_name    = "${local.name}-heatmap-es" # seqtoid-sandbox-heatmap-es
   engine_version = var.opensearch_engine_version
 

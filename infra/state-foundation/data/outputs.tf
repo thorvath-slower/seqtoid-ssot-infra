@@ -23,9 +23,9 @@ output "redis_primary_endpoint" {
   value       = aws_elasticache_replication_group.redis.primary_endpoint_address
 }
 output "opensearch_endpoint" {
-  description = "OpenSearch heatmap domain VPC endpoint (ES_ADDRESS / HEATMAP_ES_ADDRESS)."
-  value       = var.opensearch_enabled ? aws_opensearch_domain.heatmap[0].endpoint : ""
+  description = "OpenSearch heatmap domain VPC endpoint (ES_ADDRESS / HEATMAP_ES_ADDRESS). Empty when the domain is owned by the search stack (manage_opensearch=false); chamber-seed resolves it by domain name."
+  value       = var.opensearch_enabled && var.manage_opensearch ? aws_opensearch_domain.heatmap[0].endpoint : ""
 }
 output "opensearch_domain_name" {
-  value = var.opensearch_enabled ? aws_opensearch_domain.heatmap[0].domain_name : ""
+  value = var.opensearch_enabled && var.manage_opensearch ? aws_opensearch_domain.heatmap[0].domain_name : ""
 }
