@@ -1,0 +1,77 @@
+# Transient-failure classification.
+#
+# Rule: retry INFRASTRUCTURE noise, NEVER retry a product defect.
+#
+# A failure is TRANSIENT only if it matches a pattern below AND the phase has retry budget
+# left. Everything else is REAL and fails the gate immediately -- default deny, so an
+# unrecognised failure is treated as a defect rather than optimistically retried.
+#
+# Patterns are matched (case-insensitive regex) against the phase's combined stdout+stderr.
+
+transient_patterns:
+  # --- registry / image pull ---
+  - pattern: "(TOOMANYREQUESTS|toomanyrequests|rate.?limit exceeded)"
+    reason: registry rate limit
+  - pattern: "(manifest unknown|unauthorized: authentication required|denied: requested access)"
+    reason: registry auth expiry (token refresh needed)
+  - pattern: "(ImagePullBackOff|ErrImagePull)"
+    reason: image pull failure
+
+  # --- network / DNS ---
+  - pattern: "(Socket::ResolutionError|Temporary failure in name resolution|no such host)"
+    reason: DNS resolution blip
+  - pattern: "(ECONNRESET|ETIMEDOUT|EAI_AGAIN|Connection reset by peer)"
+    reason: transient network error
+  - pattern: "(TLS handshake timeout|i/o timeout)"
+    reason: transient TLS/IO timeout
+
+  # --- AWS throttling / capacity ---
+  - pattern: "(ThrottlingException|Rate exceeded|RequestLimitExceeded|SlowDown)"
+    reason: AWS API throttling
+  - pattern: "(InsufficientInstanceCapacity|Insufficient capacity)"
+    reason: AWS capacity shortfall
+  - pattern: "(ServiceUnavailable|InternalError|500 Internal Server Error) .*(aws|amazonaws)"
+    reason: AWS transient 5xx
+
+  # --- kubernetes scheduling ---
+  - pattern: "(0/[0-9]+ nodes are available|pod has unbound immediate PersistentVolumeClaims)"
+    reason: scheduler capacity / PVC binding delay
+  - pattern: "(context deadline exceeded).*(kube|k8s)"
+    reason: kube API timeout
+
+  # --- runner / docker host ---
+  - pattern: "(Cannot connect to the Docker daemon|docker daemon is not running)"
+    reason: docker daemon not ready
+  - pattern: "(No space left on device)"
+    reason: runner disk pressure
+
+  # --- datastore cold start ---
+  - pattern: "(OpenSearch|Elasticsearch).*(timeout|timed out|circuit_breaking)"
+    reason: OpenSearch cold start / circuit breaker
+  - pattern: "(Redis::CannotConnectError|Error connecting to Redis)"
+    reason: redis not ready
+
+# Failures that are ALWAYS real, even if they superficially match a transient pattern above.
+# Checked first -- an assertion failure that happens to mention "timeout" is still a defect.
+never_transient:
+  - pattern: "(expected .* got |Failure/Error|AssertionError|expect\\(.*\\)\\.to)"
+    reason: test assertion failure
+  - pattern: "(Migration.*failed|PG::|Mysql2::Error|ActiveRecord::StatementInvalid)"
+    reason: database/migration error in the artifact
+  - pattern: "(aupr|AUPR).*(below|under|<).*threshold"
+    reason: scientific correctness regression
+  - pattern: "(contract drift|SDL mismatch|snapshot mismatch)"
+    reason: API contract change
+  - pattern: "(CVE-[0-9]{4}-[0-9]+|HIGH severity|CRITICAL severity)"
+    reason: security finding
+
+# --- Self-healing (Tom's future goal; allowlist-only, default deny) ---
+# A remediation may fire ONLY for a signature listed here. Anything unmatched stays REAL.
+# Every remediation that fires is recorded in the evidence record so recurring auto-fixes
+# are visible as a standing defect rather than silently absorbed.
+remediations: []
+#  - id: missing_ssm_key
+#    pattern: "ParameterNotFound: /seqtoid/(dev)/"
+#    action: phases/remediate/provision_ssm_from_ssot.sh
+#    max_fires: 1
+#    enabled: false

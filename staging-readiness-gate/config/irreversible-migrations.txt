@@ -1,0 +1,17 @@
+# Declared exceptions for the `migration` phase.
+#
+# A migration that cannot roll back is a ONE-WAY DOOR: if a candidate is bad after
+# cutover you cannot reverse it without data surgery. Likewise destructive DDL
+# (drop_table / remove_column / rename_column) destroys data.
+#
+# Neither is banned -- sometimes they are correct. But they must be DECLARED here so a
+# human consciously accepted the risk, instead of discovering it during a bad release.
+#
+# Formats:
+#   <schema_version>            <reason>      # migration is intentionally irreversible
+#   destructive-ok <version>    <reason>      # destructive DDL is intentionally accepted
+#
+# Entries should cite the ticket that justifies them. Keep this file short -- a long
+# list means one-way migrations have become routine, which is itself a finding.
+
+# (no declared exceptions)

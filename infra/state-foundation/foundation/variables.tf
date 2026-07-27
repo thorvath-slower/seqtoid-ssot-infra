@@ -62,8 +62,12 @@ variable "eks_node_max_size" {
 }
 
 variable "eks_node_desired_size" {
-  type    = number
-  default = 3
+  type = number
+  # 4 (was 3): the app workload fills ~2 of 3 m6i.large nodes, leaving no room for a 2nd seqtoid-web
+  # replica on a SEPARATE node (the chart's HARD hostname topology spread). Unlike dev's Karpenter, this
+  # managed nodegroup does not auto-provision to satisfy an unschedulable pod, so HA web (>=2 replicas on
+  # different nodes) needs the extra node. Surfaced by the chaos gameday's single-replica finding.
+  default = 4
 }
 
 variable "eks_public_access_cidrs" {
@@ -93,8 +97,12 @@ variable "github_deploy_ref" {
 
 # --- Registries ---------------------------------------------------------------
 variable "ecr_repositories" {
-  type    = list(string)
-  default = ["seqtoid-web", "graphql-federation", "seqtoid-workflows"]
+  type = list(string)
+  # NOT seqtoid-web: the app image lives in a PERSISTENT, simple-named `seqtoid-web` repo (see
+  # infra/app-registry/) that survives reconstitute, which is what the chart values pull. A foundation
+  # copy would be a redundant namespaced repo (seqtoid-<env>/seqtoid-web) the app never uses AND would
+  # false-trip the name-collision preflight against the persistent repo.
+  default = ["graphql-federation", "seqtoid-workflows"]
 }
 
 # ECR pull-through cache rules for public base images (GA-#511). Defaults in the
@@ -120,6 +128,12 @@ variable "tags" {
   description = "Extra tags merged into every resource."
   type        = map(string)
   default     = {}
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create the account-global GitHub Actions OIDC provider. Set false when the account already has one (a singleton per URL) -- the foundation then data-sources it. Default true (fresh account)."
+  type        = bool
+  default     = true
 }
 
 # --- Observability (CZID-364) -------------------------------------------------

@@ -19,7 +19,6 @@ locals {
   private_subnets  = data.terraform_remote_state.foundation.outputs.private_subnet_ids
   eks_cluster_name = data.terraform_remote_state.foundation.outputs.eks_cluster_name
   oidc_provider    = data.terraform_remote_state.foundation.outputs.eks_oidc_provider_arn
-  openbao_address  = data.terraform_remote_state.foundation.outputs.openbao_address
 }
 
 # Example use:

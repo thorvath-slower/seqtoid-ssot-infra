@@ -8,6 +8,33 @@
 # workloads run in the private subnets. Reviewed + accepted 2026-06-11.
 AWS-0164
 
+# AWS-0104: "Security group rule allows egress to 0.0.0.0/0" on the data Aurora SG,
+# the search OpenSearch SG, and the workflows aligner SGs. Unrestricted EGRESS is the
+# standard posture for these workloads (reach S3/ECR/NCBI/AWS APIs); ingress is what is
+# locked down. Same finding accepted in .checkov.baseline (CKV_AWS_382). Accepted 2026-07-27.
+AWS-0104
+
+# AWS-0031: "ECR repository tags are mutable" on the persistent app-registry repo
+# (infra/app-registry/main.tf). MUTABLE is deliberate + required: the reconstitute/dev
+# rehearsal re-copies the moving `latest` tag as dev advances (see the file header), which
+# an IMMUTABLE repo forbids. The repo is single-account, private, scan-on-push. Accepted 2026-07-27.
+AWS-0031
+
+# AWS-0051: "ElastiCache replication group has transit encryption disabled" on the app Redis
+# (data/main.tf aws_elasticache_replication_group.redis). The node is single-AZ in the private
+# subnets, reachable only via its own SG; the app's Redis client connects plaintext (redis://, not
+# rediss://). Enabling in-transit TLS server-side without the coordinated app-side rediss:// switch
+# would CrashLoop the web release -- a separate, app-owned change. at_rest encryption IS on. Accepted 2026-07-27.
+AWS-0051
+
+# AWS-0130: "Launch template does not require IMDS token" -- fires INSIDE the fetched vendored
+# swipe fork (github.com/IT-Academic-Research-Services/swipe .../swipe-sfn-batch-queue/main.tf), whose
+# batch-host launch template keeps IMDSv1 for batch-agent compat. We do not own that third-party file
+# (pinned by SHA; fix it upstream in swipe if ever). This does NOT weaken IMDSv2 on OUR code: our own
+# launch templates set http_tokens = "required" (see alignment_fanout.tf) and are gated independently
+# by checkov CKV_AWS_79, which is evaluated on this repo's sources. Accepted 2026-07-27.
+AWS-0130
+
 # --- OPEN / pending decision (NOT accepted — re-evaluate, then remove) --------
 # AWS-0040 + AWS-0041: the foundation EKS cluster defaults to a PUBLIC API
 # endpoint open to 0.0.0.0/0 (foundation: endpoint_public_access = true,
