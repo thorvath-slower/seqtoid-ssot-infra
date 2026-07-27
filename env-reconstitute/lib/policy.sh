@@ -33,7 +33,7 @@ require_gate() {
 
 gate_known_env() {
   local env="$1"
-  case "$env" in dev|staging|prod|sandbox|prod-preview) ;; *) die "unknown environment '$env' (expected dev|staging|prod|sandbox|prod-preview)";; esac
+  case "$env" in dev|staging|prod|sandbox|exp-sandbox|prod-preview) ;; *) die "unknown environment '$env' (expected dev|staging|prod|sandbox|exp-sandbox|prod-preview)";; esac
 }
 
 gate_enabled() {
