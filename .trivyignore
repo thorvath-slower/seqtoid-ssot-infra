@@ -27,6 +27,14 @@ AWS-0031
 # would CrashLoop the web release -- a separate, app-owned change. at_rest encryption IS on. Accepted 2026-07-27.
 AWS-0051
 
+# AWS-0130: "Launch template does not require IMDS token" -- fires INSIDE the fetched vendored
+# swipe fork (github.com/IT-Academic-Research-Services/swipe .../swipe-sfn-batch-queue/main.tf), whose
+# batch-host launch template keeps IMDSv1 for batch-agent compat. We do not own that third-party file
+# (pinned by SHA; fix it upstream in swipe if ever). This does NOT weaken IMDSv2 on OUR code: our own
+# launch templates set http_tokens = "required" (see alignment_fanout.tf) and are gated independently
+# by checkov CKV_AWS_79, which is evaluated on this repo's sources. Accepted 2026-07-27.
+AWS-0130
+
 # --- OPEN / pending decision (NOT accepted — re-evaluate, then remove) --------
 # AWS-0040 + AWS-0041: the foundation EKS cluster defaults to a PUBLIC API
 # endpoint open to 0.0.0.0/0 (foundation: endpoint_public_access = true,

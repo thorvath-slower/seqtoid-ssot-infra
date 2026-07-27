@@ -182,12 +182,13 @@ resource "aws_iam_role_policy" "swipe_lambda_kms" {
 # SWIPE: Step Functions + Batch compute for the pipelines.
 # =============================================================================
 module "swipe" {
-  # The SWIPE fork, pinned to the tagged in-house release (IT-ARS/swipe). Same engine
-  # cypherid-workflow-infra pins the same way. .6 adds the env-prefixed EventBridge rules (#12) so a
-  # multi-env / reconstitute teardown no longer collides on the shared report_metrics rule name.
-  # A git ref (not a sibling checkout) makes `terraform init` self-contained -- reconstitute and CI both
-  # resolve it without a local swipe clone. Bump the ref when a new tag is cut.
-  source = "github.com/IT-Academic-Research-Services/swipe?ref=v1.4.9-ucsf.6"
+  # The SWIPE fork, pinned to the in-house release IT-ARS/swipe by COMMIT SHA (checkov CKV_TF_1 +
+  # the fork-pin-by-SHA doctrine require an immutable hash, not a moving tag). This SHA is tag
+  # v1.4.9-ucsf.6, which adds the env-prefixed EventBridge rules (#12) so a multi-env / reconstitute
+  # teardown no longer collides on the shared report_metrics rule name. A git ref (not a sibling
+  # checkout) makes `terraform init` self-contained -- reconstitute and CI both resolve it without a
+  # local swipe clone. Bump both the SHA and the tag note together when a new tag is cut.
+  source = "github.com/IT-Academic-Research-Services/swipe?ref=ece1b062fcf08bded86cd938ecfcea1925c2331c"
 
   app_name = local.app_name
   tags     = local.tags
