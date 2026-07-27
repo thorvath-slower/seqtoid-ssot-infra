@@ -8,6 +8,12 @@
 # workloads run in the private subnets. Reviewed + accepted 2026-06-11.
 AWS-0164
 
+# AWS-0104: "Security group rule allows egress to 0.0.0.0/0" on the data Aurora SG,
+# the search OpenSearch SG, and the workflows aligner SGs. Unrestricted EGRESS is the
+# standard posture for these workloads (reach S3/ECR/NCBI/AWS APIs); ingress is what is
+# locked down. Same finding accepted in .checkov.baseline (CKV_AWS_382). Accepted 2026-07-27.
+AWS-0104
+
 # --- OPEN / pending decision (NOT accepted — re-evaluate, then remove) --------
 # AWS-0040 + AWS-0041: the foundation EKS cluster defaults to a PUBLIC API
 # endpoint open to 0.0.0.0/0 (foundation: endpoint_public_access = true,

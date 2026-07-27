@@ -76,7 +76,7 @@ resource "aws_launch_template" "aligner" {
 
   metadata_options {
     http_endpoint               = "enabled"
-    http_tokens                 = "optional"
+    http_tokens                 = "required" # IMDSv2 required (AWS-0130); hop_limit 2 keeps container IMDS access working
     http_put_response_hop_limit = 2
   }
 }

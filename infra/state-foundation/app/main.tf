@@ -125,6 +125,7 @@ resource "aws_sqs_queue" "sfn_notifications" {
   name                       = "idseq-swipe-${var.environment}-web-sfn-notifications-queue"
   message_retention_seconds  = 345600 # 4 days
   visibility_timeout_seconds = 300
+  sqs_managed_sse_enabled    = true # SSE-SQS (AWS-managed) encryption at rest (CKV_AWS_27)
   tags                       = local.tags
 }
 
