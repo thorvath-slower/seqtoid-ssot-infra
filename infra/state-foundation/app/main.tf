@@ -117,6 +117,17 @@ resource "aws_s3_bucket_cors_configuration" "samples" {
   }
 }
 
+# --- SFN notifications queue --------------------------------------------------
+# shoryuken (in the web release) consumes pipeline SFN state-change events from here. The name matches
+# what chamber-seed writes to SFN_NOTIFICATIONS_QUEUE_ARN (idseq-swipe-<env>-web-sfn-notifications-queue)
+# and the swipe pipeline / EventBridge send to. Kept in the app tier next to the IRSA role that reads it.
+resource "aws_sqs_queue" "sfn_notifications" {
+  name                       = "idseq-swipe-${var.environment}-web-sfn-notifications-queue"
+  message_retention_seconds  = 345600 # 4 days
+  visibility_timeout_seconds = 300
+  tags                       = local.tags
+}
+
 # =============================================================================
 # IRSA role -- the pod identity that replaces the ECS web task role.
 # =============================================================================
@@ -175,6 +186,15 @@ data "aws_iam_policy_document" "perms" {
     effect    = "Allow"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
     resources = ["${aws_s3_bucket.samples.arn}/*"]
+  }
+  # SFN notifications SQS: shoryuken polls this queue for pipeline state-change events. Without the grant
+  # its validate_queues on boot fails sqs:GetQueueAttributes -> CrashLoopBackOff (was pointing at the
+  # legacy idseq-swipe-dev queue it couldn't read). chamber-seed repoints SFN_NOTIFICATIONS_QUEUE_ARN here.
+  statement {
+    sid       = "SfnNotificationsQueue"
+    effect    = "Allow"
+    actions   = ["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:SendMessage"]
+    resources = [aws_sqs_queue.sfn_notifications.arn]
   }
   # Reference data (pre-built NT/NR indexes + taxon-lineage slices) -- READ ONLY, reused not rebuilt.
   # Lets taxon-load + Batch pipeline jobs pull the reference data from the existing bucket(s).

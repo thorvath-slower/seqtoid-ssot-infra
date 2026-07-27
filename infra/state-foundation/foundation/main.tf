@@ -23,9 +23,14 @@ data "aws_partition" "current" {}
 locals {
   name         = "${var.name_prefix}-${var.environment}"
   cluster_name = "${var.name_prefix}-${var.environment}"
-  azs          = slice(data.aws_availability_zones.available.names, 0, var.az_count)
-  account_id   = data.aws_caller_identity.current.account_id
-  partition    = data.aws_partition.current.partition
+  # sort(): aws_availability_zones.available.names has NO guaranteed order, and aws_subnet.availability_zone
+  # is FORCE-NEW. Without sort, a later apply can reshuffle the AZ->subnet mapping and plan to DESTROY +
+  # recreate every VPC subnet (incident 2026-07-26: a -target apply detonated exactly this, deleting the
+  # nodegroup and attempting to delete the subnets + RDS ENI, stopped only by DependencyViolation). Sorting
+  # pins a deterministic order that matches the live subnets (created 2a/2b/2c), making applies stable.
+  azs        = slice(sort(data.aws_availability_zones.available.names), 0, var.az_count)
+  account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
 
   tags = merge({
     Project     = "cz-id-stack"
@@ -49,13 +54,31 @@ resource "aws_kms_key" "app" {
   # grant enables.
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid       = "EnableRootAccount"
-      Effect    = "Allow"
-      Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
-      Action    = "kms:*"
-      Resource  = "*"
-    }]
+    Statement = [
+      {
+        Sid       = "EnableRootAccount"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        # The SWIPE pipeline roles (sfn-io-helper Lambdas + Batch job/instance roles, created by the
+        # workflows stack's swipe module as idseq-swipe-<env>-*) read/write the samples + workflows
+        # buckets, which are SSE-KMS'd with THIS key. swipe grants them S3 but has no knowledge of this
+        # external CMK, so without this grant preprocess_input fails GetObject with kms:Decrypt AccessDenied.
+        # Named by ArnLike condition, not a role ARN, because those roles do not exist yet at foundation
+        # apply time (see [[iam-trust-cannot-name-absent-principal]]).
+        Sid       = "AllowSwipePipelineRoles"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:DescribeKey"]
+        Resource  = "*"
+        Condition = {
+          ArnLike = { "aws:PrincipalArn" = "arn:${local.partition}:iam::${local.account_id}:role/idseq-swipe-${var.environment}-*" }
+        }
+      },
+    ]
   })
 
   # No prevent_destroy: env-reconstitute must be able to tear down + rebuild this foundation, and

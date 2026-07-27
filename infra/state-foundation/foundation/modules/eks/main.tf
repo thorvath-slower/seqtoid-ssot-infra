@@ -109,6 +109,10 @@ resource "aws_iam_role_policy_attachment" "node" {
     "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
     "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
     "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+    # Registers nodes as SSM managed instances -> enables Session Manager AND FIS aws:ssm:send-command
+    # chaos (E7' network-latency, E5' disk-fill run host-level SSM docs on the node). Without it the
+    # nodegroup nodes are not SSM-reachable and those FIS experiments cannot target them.
+    "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
   ])
   role       = aws_iam_role.node.name
   policy_arn = each.value

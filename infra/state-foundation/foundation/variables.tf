@@ -62,8 +62,12 @@ variable "eks_node_max_size" {
 }
 
 variable "eks_node_desired_size" {
-  type    = number
-  default = 3
+  type = number
+  # 4 (was 3): the app workload fills ~2 of 3 m6i.large nodes, leaving no room for a 2nd seqtoid-web
+  # replica on a SEPARATE node (the chart's HARD hostname topology spread). Unlike dev's Karpenter, this
+  # managed nodegroup does not auto-provision to satisfy an unschedulable pod, so HA web (>=2 replicas on
+  # different nodes) needs the extra node. Surfaced by the chaos gameday's single-replica finding.
+  default = 4
 }
 
 variable "eks_public_access_cidrs" {

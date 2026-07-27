@@ -9,5 +9,11 @@ terraform {
       # unaffected. Modernizing swipe's Batch resources to the v6 schema is a separate fork forward-fix.
       version = "~> 5.0"
     }
+    # Used by alignment_fanout.tf to render the aligner launch template's cloud-boothook user data
+    # (reusing swipe's container_instance_user_data). Already a transitive dep of the swipe module.
+    cloudinit = {
+      source  = "hashicorp/cloudinit"
+      version = "~> 2.3"
+    }
   }
 }

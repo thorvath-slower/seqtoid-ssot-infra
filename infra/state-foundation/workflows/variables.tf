@@ -48,3 +48,11 @@ variable "reference_bucket_names" {
   type    = list(string)
   default = ["seqtoid-public-references", "cypherid-public-references-dev-941377154785"]
 }
+
+# Foundation env to READ (VPC / subnets / app KMS / samples bucket) when it differs from this pipeline's
+# own environment. Blank -> use environment. Set to the shared env (e.g. "sandbox") for a disposable chaos
+# copy (environment=sandbox-chaos) so it reuses the sandbox foundation while naming its pipeline *-chaos-*.
+variable "foundation_env" {
+  type    = string
+  default = ""
+}

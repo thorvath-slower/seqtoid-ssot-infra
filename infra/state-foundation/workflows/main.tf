@@ -25,17 +25,30 @@ locals {
   app_name   = coalesce(var.swipe_app_name, "idseq-swipe-${var.environment}")
   account_id = data.aws_caller_identity.current.account_id
   partition  = data.aws_partition.current.partition
-  # The app stack's samples bucket + this stack's workflows bucket are the pipeline workspace.
-  samples_bucket = "${local.name}-samples"
-  tags = {
+  # The FOUNDATION this pipeline reads (VPC / private subnets / app KMS / samples bucket) may differ from
+  # the pipeline's own name: a disposable chaos copy (environment=sandbox-chaos) REUSES the sandbox
+  # foundation (foundation_env=sandbox) while naming its own SFN/Batch/queues/buckets *-chaos-*. Default
+  # foundation_env="" -> the pipeline's own env (unchanged for the normal sandbox pipeline).
+  foundation_env  = var.foundation_env != "" ? var.foundation_env : var.environment
+  foundation_name = "${var.name_prefix}-${local.foundation_env}" # seqtoid-sandbox (shared foundation)
+  # The app stack's samples bucket (in the shared foundation) + this stack's workflows bucket = workspace.
+  samples_bucket = "${local.foundation_name}-samples"
+  # A disposable pipeline-chaos copy is a variable flip: environment=sandbox-chaos -> idseq-swipe-
+  # sandbox-chaos-* SFN/Batch/queues, tagged seqtoid.io/chaos-sandbox=true. The P-series chaos guard
+  # (deploy/chaos/pipeline-sandbox) refuses to fault any resource that is not both named *-chaos-* AND
+  # carrying this tag, so the real idseq-swipe-sandbox-* pipeline can never be selected. The tag is
+  # present ONLY when the env name contains "chaos" -> the normal sandbox pipeline is never tagged.
+  tags = merge({
     Environment = var.environment
     ManagedBy   = "terraform"
     Foundation  = "workflows"
-  }
+    }, strcontains(var.environment, "chaos") ? {
+    "seqtoid.io/chaos-sandbox" = "true"
+  } : {})
 }
 
 data "aws_vpc" "this" {
-  tags = { Name = "${local.name}-vpc" }
+  tags = { Name = "${local.foundation_name}-vpc" }
 }
 data "aws_subnets" "private" {
   filter {
@@ -45,7 +58,7 @@ data "aws_subnets" "private" {
   tags = { "kubernetes.io/role/internal-elb" = "1" }
 }
 data "aws_kms_key" "app" {
-  key_id = "alias/${local.name}-app"
+  key_id = "alias/${local.foundation_name}-app"
 }
 
 # --- Workflows bucket: WDLs + pipeline inputs/outputs/logs --------------------
@@ -78,9 +91,13 @@ data "aws_iam_policy_document" "batch_job" {
   dynamic "statement" {
     for_each = length(var.reference_bucket_names) > 0 ? [1] : []
     content {
-      sid     = "ReferenceRead"
-      effect  = "Allow"
-      actions = ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"]
+      sid    = "ReferenceRead"
+      effect = "Allow"
+      # s3:GetObject* (not bare s3:GetObject): the pipeline's downloader (s3parcp) calls
+      # s3:GetObjectAttributes to size objects for parallel multipart download -- a DISTINCT IAM action.
+      # bare GetObject 403s every reference download. The wildcard mirrors what swipe grants on the
+      # workspace buckets (s3:GetObject*), which is why sample downloads worked but reference ones did not.
+      actions = ["s3:GetObject*", "s3:ListBucket", "s3:GetBucketLocation"]
       resources = concat(
         [for b in var.reference_bucket_names : "arn:${local.partition}:s3:::${b}"],
         [for b in var.reference_bucket_names : "arn:${local.partition}:s3:::${b}/*"],
@@ -91,13 +108,35 @@ data "aws_iam_policy_document" "batch_job" {
     sid       = "ChamberRead"
     effect    = "Allow"
     actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
-    resources = ["arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter/${var.name_prefix}-${var.environment}-web", "arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter/${var.name_prefix}-${var.environment}-web/*"]
+    resources = ["arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter/${local.foundation_name}-web", "arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter/${local.foundation_name}-web/*"]
   }
   statement {
     sid       = "DecryptAppKey"
     effect    = "Allow"
     actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
     resources = [data.aws_kms_key.app.arn]
+  }
+  # Non-host-alignment fan-out: the RunAlignment container (running AS this batch job role) uses
+  # idseq_utils to submit_job() each diamond/minimap2 chunk to the aligner queues (alignment_fanout.tf)
+  # with the idseq-swipe-<env>-main job definition, then describe_jobs() to poll them. Without SubmitJob
+  # the alignment stage fails AccessDenied at the first chunk submit.
+  statement {
+    sid     = "AlignmentFanoutSubmit"
+    effect  = "Allow"
+    actions = ["batch:SubmitJob"]
+    resources = [
+      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-definition/${local.app_name}-main",
+      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-definition/${local.app_name}-main:*",
+      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${var.environment}-diamond-*",
+      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${var.environment}-minimap2-*",
+    ]
+  }
+  statement {
+    # DescribeJobs/TerminateJob/ListJobs do not support resource-level scoping in IAM.
+    sid       = "AlignmentFanoutPoll"
+    effect    = "Allow"
+    actions   = ["batch:DescribeJobs", "batch:TerminateJob", "batch:ListJobs"]
+    resources = ["*"]
   }
 }
 resource "aws_iam_policy" "batch_job" {
@@ -107,6 +146,36 @@ resource "aws_iam_policy" "batch_job" {
   name   = "${local.app_name}-refs"
   policy = data.aws_iam_policy_document.batch_job.json
   tags   = local.tags
+}
+
+# --- KMS decrypt for the swipe sfn-io-helper LAMBDAS -------------------------------------------------
+# The samples + workflows buckets are SSE-KMS'd with the foundation app CMK (data.aws_kms_key.app).
+# swipe grants its lambda roles S3 access to the workspace but knows nothing of this external CMK, so
+# preprocess_input's very first GetObject (stage_io_map.json) fails kms:Decrypt AccessDenied. The batch
+# JOB role already gets this via job_policy_arns (the -refs policy's DecryptAppKey stmt); the LAMBDA roles
+# do not, so we grant them here directly. Identity-based (not just a key-policy grant) because that is
+# what the deny asks for and it is unambiguous. Roles are swipe-created -> depends_on module.swipe.
+locals {
+  # sfn-io-helper lambda roles that read/write the KMS-encrypted workspace (swipe names them <app_name>-<fn>).
+  swipe_lambda_fns = [
+    "preprocess_input", "process_stage_output", "handle_success", "handle_failure",
+    "process_batch_event", "process_sfn_event", "report_metrics",
+  ]
+}
+data "aws_iam_policy_document" "swipe_lambda_kms" {
+  statement {
+    sid       = "DecryptAppKey"
+    effect    = "Allow"
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:Encrypt", "kms:DescribeKey"]
+    resources = [data.aws_kms_key.app.arn]
+  }
+}
+resource "aws_iam_role_policy" "swipe_lambda_kms" {
+  for_each   = toset(local.swipe_lambda_fns)
+  name       = "app-kms"
+  role       = "${local.app_name}-${each.key}"
+  policy     = data.aws_iam_policy_document.swipe_lambda_kms.json
+  depends_on = [module.swipe]
 }
 
 # =============================================================================
@@ -119,6 +188,18 @@ module "swipe" {
 
   app_name = local.app_name
   tags     = local.tags
+
+  # DEPLOYMENT_ENVIRONMENT drives the non-host-alignment fan-out: idseq_utils/_run_chunk reads it to
+  # build the aligner chunk-job queue names (idseq-<env>-{diamond,minimap2}-{SPOT,EC2}-normal, created in
+  # alignment_fanout.tf). swipe sets it on the batch job definition AND appends it to WDL_PASSTHRU_ENVVARS
+  # so miniwdl forwards it into the RunAlignment task container. Without it the alignment stage KeyErrors.
+  extra_env_vars = {
+    DEPLOYMENT_ENVIRONMENT = var.environment
+    # Repoint the alignment fan-out's aligner-WDL fetch (idseq_utils) off the hardcoded upstream
+    # idseq-workflows bucket (cross-account, 403) onto THIS env's own workflows bucket, where
+    # upload-wdls.sh places diamond/minimap2 WDLs. Read by the patched batch_run_helpers.py.
+    WDL_WORKFLOW_BUCKET = aws_s3_bucket.workflows.bucket
+  }
 
   network_info = {
     vpc_id           = data.aws_vpc.this.id
