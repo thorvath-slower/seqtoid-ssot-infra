@@ -309,7 +309,7 @@ resource "aws_fis_experiment_template" "ssm_network_latency" {
       value = "arn:${local.partition}:ssm:${var.region}::document/AWSFIS-Run-Network-Latency"
     }
     parameter {
-      key   = "documentParameters"
+      key = "documentParameters"
       # Interface = ens5 (NOT eth0): AL2023 EKS nodes use predictable interface names; the primary ENI is
       # ens5 (confirmed on the nodegroup). eth0 -> "Interface eth0 does not exist" and the fault fails.
       value = jsonencode({ DelayMilliseconds = "200", DurationSeconds = "60", InstallDependencies = "True", Interface = "ens5" })

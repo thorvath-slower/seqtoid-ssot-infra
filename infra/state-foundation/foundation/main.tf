@@ -139,15 +139,20 @@ module "eks" {
   node_min_size          = var.eks_node_min_size
   node_max_size          = var.eks_node_max_size
   node_desired_size      = var.eks_node_desired_size
-  tags                   = local.tags
+
+  # CZID-364: Container Insights (opt-in per env; feeds the EKS baseline alarms).
+  enable_container_insights = var.enable_container_insights
+
+  tags = local.tags
 }
 
 module "registries" {
-  source           = "./modules/registries"
-  name             = local.name
-  kms_key_arn      = aws_kms_key.app.arn
-  ecr_repositories = var.ecr_repositories
-  tags             = local.tags
+  source                   = "./modules/registries"
+  name                     = local.name
+  kms_key_arn              = aws_kms_key.app.arn
+  ecr_repositories         = var.ecr_repositories
+  pull_through_cache_rules = var.ecr_pull_through_cache_rules
+  tags                     = local.tags
 }
 
 # =============================================================================
