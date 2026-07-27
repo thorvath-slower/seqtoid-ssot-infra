@@ -45,7 +45,14 @@ fi
 # support page; prod-preview: the prod account). Queries AWS read-only; self-skips with no creds
 # (offline plan), fails closed on a real clash. Same catch-before-teardown placement as above.
 NCHECK="${RECON_ROOT}/preflight/check-name-collisions.sh"
-if [ -x "$NCHECK" ]; then
+if [ "${RECON_MODE_TIER:-full}" = "fast" ]; then
+  # Fast/mode-B intentionally builds into a NON-empty env: the persistent tier (EKS cluster, OpenSearch
+  # domain) is kept up BY DESIGN, and the ephemeral resources from the prior spin still exist here (they
+  # are torn down + recycled next), all namespaced to this env. The live-collision guard is a
+  # from-scratch (mode-A) check, so it does not apply -- skip it. (The static cross-account bucket-naming
+  # audit above still runs; it is about bare-literal names, valid in any mode.)
+  echo "[preflight] mode=fast -- skipping live name-collision guard (persistent tier + recycled ephemeral are expected)"
+elif [ -x "$NCHECK" ]; then
   echo "[preflight] auditing live name collisions for '${RECON_ENV}'"
   if "$NCHECK" "${RECON_ENV}" >/tmp/recon_namecheck.log 2>&1; then
     grep -E "^name-collision: RESULT|SKIPPED" /tmp/recon_namecheck.log | sed 's/^/[preflight]   /' || true

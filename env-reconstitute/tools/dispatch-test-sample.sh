@@ -51,13 +51,13 @@ user = User.first || User.create!(email: "sandbox-test@seqtoid.org", name: "Sand
 project = Project.find_or_create_by!(name: "CZID Sandbox Test") { |p| p.creator = user; p.users = [user] }
 hg = HostGenome.find_by(name: "ERCC Only") || HostGenome.find_by(name: "Human") || HostGenome.first
 s3 = "s3://" + ENV["SAMPLES_BUCKET_NAME"].to_s + "/${S3PREFIX}"
-sample = Sample.new(project: project, user: user, name: "idseq-bench-3-\#{Time.now.to_i}", host_genome: hg)
-sample.input_files.new(name: "idseq_bench_3_R1.fastq.gz", source: s3 + "/idseq_bench_3_R1.fastq.gz", source_type: "s3", upload_client: "cli")
-sample.input_files.new(name: "idseq_bench_3_R2.fastq.gz", source: s3 + "/idseq_bench_3_R2.fastq.gz", source_type: "s3", upload_client: "cli")
+sample = Sample.new(project: project, user: user, name: "idseq-bench-3-#{Time.now.to_i}", host_genome: hg, status: Sample::STATUS_CREATED)
+sample.input_files.new(name: "idseq_bench_3_R1.fastq.gz", source: s3 + "/idseq_bench_3_R1.fastq.gz", source_type: "s3", upload_client: "cli", file_type: InputFile::FILE_TYPE_FASTQ)
+sample.input_files.new(name: "idseq_bench_3_R2.fastq.gz", source: s3 + "/idseq_bench_3_R2.fastq.gz", source_type: "s3", upload_client: "cli", file_type: InputFile::FILE_TYPE_FASTQ)
 sample.save!
 sample.kickoff_pipeline
 pr = sample.pipeline_runs.last
-puts "DISPATCHED sample=\#{sample.id} pipeline_run=\#{pr&.id} sfn=\#{pr&.sfn_execution_arn}"
+puts "DISPATCHED sample=#{sample.id} pipeline_run=#{pr&.id} sfn=#{pr&.sfn_execution_arn}"
 RUBY
 kubectl -n "$NS" exec "$POD" -c rails -- bash -lc "chamber exec ${CHAMBER} -- bin/rails runner '${RUBY}'" || {
   echo "REAL FAILURE: dispatch rails-runner errored (expected on first try -- see NOTE)."; exit 1; }

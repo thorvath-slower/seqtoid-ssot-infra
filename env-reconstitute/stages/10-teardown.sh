@@ -2,11 +2,17 @@
 # Stage: teardown. Destroy the env's stacks in REVERSE dependency order (consumers before
 # foundation) so nothing is orphaned. Plan-only unless --apply.
 set -euo pipefail
-echo "[teardown] env=${RECON_ENV} mode=${RECON_MODE}"
+. "${RECON_ROOT}/lib/tiers.sh"
+# Demo presentation layer (no-op unless RECON_DEMO=1) -- wraps the long terraform destroy with a heartbeat.
+. "${RECON_ROOT}/lib/demo.sh"
+echo "[teardown] env=${RECON_ENV} mode=${RECON_MODE} tier=${RECON_MODE_TIER:-full}"
 
 # Consumers depend on the foundation, so they come down first.
 # Reverse of provision (foundation -> data -> app -> addons): addons first, then app, data, foundation.
-STACKS_REVERSE="state-foundation/workflows state-foundation/addons state-foundation/app state-foundation/data state-foundation/foundation"
+# search (OpenSearch) comes down after data and before foundation (it lives in the foundation VPC). In the
+# full/mode-A path it IS destroyed here; the fast/mode-B tier filter (separate lever) will skip
+# search+foundation to keep the persistent domain + its index up across an ephemeral re-spin.
+STACKS_REVERSE="state-foundation/workflows state-foundation/addons state-foundation/app state-foundation/data state-foundation/search state-foundation/foundation"
 
 # The AWS Load Balancer Controller creates ALBs + security groups OUTSIDE terraform (in response to the
 # app's k8s Ingress). Once addons (the LBC) is destroyed they are ORPHANED, and their ENIs + SGs block
@@ -40,6 +46,13 @@ cleanup_lbc_orphans() {
 }
 
 for stack in $STACKS_REVERSE; do
+  # Fast/mode-B: keep the persistent tier (foundation, search) UP -- the long poles + the persistent
+  # OpenSearch index stay live across the ephemeral re-spin. Destroy them only on demand
+  # (RECON_PERSIST_TEARDOWN=1) for a true full cleanup.
+  if recon_skip_teardown "$stack"; then
+    echo "[teardown] ${stack}: persistent tier kept up (mode=fast); set RECON_PERSIST_TEARDOWN=1 to destroy"
+    continue
+  fi
   dir="${RECON_INFRA_DIR}/${stack}"
   [ -d "$dir" ] || { echo "[teardown] ${stack}: no such stack dir -- skipping"; continue; }
   echo "[teardown] ${stack}"
@@ -68,12 +81,20 @@ for stack in $STACKS_REVERSE; do
         [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
         ;;
-      state-foundation/addons | state-foundation/data | state-foundation/app | state-foundation/workflows)
+      state-foundation/data)
+        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        # Same var as the apply: data does not own OpenSearch (search does), so its destroy plan must not
+        # reference the domain. Mismatched vars mis-plan a destroy.
+        ARGS="${ARGS} -var=manage_opensearch=false"
+        ;;
+      state-foundation/search | state-foundation/addons | state-foundation/app | state-foundation/workflows)
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
         ;;
     esac
     if [ "${RECON_MODE}" = "apply" ]; then
-      terraform destroy -auto-approve $ARGS \
+      # Heartbeat in demo mode (streams to a per-stack log + elapsed/resource-count); raw otherwise.
+      run_with_heartbeat "destroy ${stack##*/}" "/tmp/recon_tf_destroy_${stack##*/}.log" \
+        -- terraform destroy -auto-approve $ARGS \
         || { echo "REAL FAILURE: destroy ${stack}"; exit 1; }
     else
       terraform plan -destroy $ARGS | tail -8 \

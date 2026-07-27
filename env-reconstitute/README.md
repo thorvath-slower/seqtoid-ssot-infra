@@ -25,6 +25,32 @@ make env-reconstitute ENV=dev APPLY=1    # execute (through the dev guard gauntl
 `terraform plan` / `terraform plan -destroy` for each stack and touches nothing. The
 destructive-intent guards fire only on `--apply`.
 
+### Demo mode (`--demo`)
+
+For a live, watchable spin-up. `--demo` changes only HOW progress is shown, never what runs:
+milestone-only output, a live heartbeat over the long `terraform apply` stages (elapsed +
+`done/planned` resource count + the resource currently being worked, so a multi-minute apply reads
+as forward motion instead of a hang or a wall of raw logs), per-stage timing, and a bold
+`LIVE -> <url>` finale once `verify` proves the endpoint serving.
+
+**Pinned to the sandbox account.** A live demo must never disturb prod, so `--demo` is
+deny-by-default to any env but `sandbox` (the idseq-support rehearsal account, `941377154785`), and
+a `--demo --apply` additionally refuses `RECON_SKIP_ACCOUNT_CHECK=1`. The guarantee chain is:
+`--demo` => env `sandbox` => the STS account guard proves we are in `941377154785` before anything is
+created. (Demoing another env is possible but must be deliberate: `RECON_DEMO_ENV=<env>`.)
+
+```bash
+# the watchable "env gone -> env back -> hit the URL" story: fast tier is the sub-10-min path
+RECON_MODE_TIER=fast ./env-reconstitute/reconstitute.sh --env sandbox --apply --demo
+# -> ends on:  sandbox is LIVE in <N>m<SS>s  ->  https://sandbox.seqtoid.org/
+```
+
+Heartbeat cadence is `RECON_DEMO_HEARTBEAT_SECS` (default 15). Color auto-disables off a TTY or
+under `NO_COLOR`. Raw per-stack apply logs stream to `/tmp/recon_tf_apply_<stack>.log` if you want
+the full terraform detail on a second pane. A *from-absolute-scratch* full-tier build is ~30-65 min
+(EKS + OpenSearch cold-create dominate); use the `fast` tier (persistent foundation/search kept up,
+data restored from `RECON_DB_SNAPSHOT`) for a live audience.
+
 ## Guard model (per environment)
 
 Strictness scales with blast radius. Every gate fails CLOSED -- a missing or malformed

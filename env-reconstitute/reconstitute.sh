@@ -24,17 +24,25 @@ RECON_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export RECON_ROOT
 # shellcheck source=lib/policy.sh
 . "${RECON_ROOT}/lib/policy.sh"
+# Demo presentation layer (no-op unless RECON_DEMO=1). Only changes how progress is shown.
+# shellcheck source=lib/demo.sh
+. "${RECON_ROOT}/lib/demo.sh"
 
 STAGES_DEFAULT="preflight teardown provision bootstrap dataload verify"
 
 usage() {
   cat >&2 <<EOF
-Usage: reconstitute.sh --env <dev|staging|prod|sandbox|prod-preview> [--apply] [--only "<stages>"] [--list]
+Usage: reconstitute.sh --env <dev|staging|prod|sandbox|prod-preview> [--apply] [--only "<stages>"] [--demo] [--list]
 
   --env ENV        target environment (required). sandbox = additive rehearsal in the idseq-support
                    account; prod-preview = locked-down pre-prod in the prod account (never real prod).
   --apply          perform the reconstitution (default is PLAN only)
   --only "a b c"   run only these stages (default: ${STAGES_DEFAULT})
+  --demo           presentation mode: milestone-only output, a live heartbeat over long applies
+                   (elapsed + resource count), per-stage timing, and a LIVE -> URL finale. Changes
+                   only HOW progress is shown, never what runs. Env RECON_DEMO_HEARTBEAT_SECS (15).
+                   PINNED TO SANDBOX: refuses any env but sandbox (account 941377154785) so a demo
+                   never disturbs prod; --demo --apply also refuses RECON_SKIP_ACCOUNT_CHECK.
   --list           list stages and the env's guard policy, then exit
 
   Guard inputs (env-dependent; see config/envs.conf):
@@ -54,14 +62,37 @@ while [ $# -gt 0 ]; do
     --apply) MODE="apply"; shift ;;
     --plan) MODE="plan"; shift ;;
     --only) ONLY="${2:-}"; shift 2 ;;
+    --demo) RECON_DEMO=1; shift ;;
     --list) DO_LIST=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage; die "unknown argument: $1" ;;
   esac
 done
 
+# Presentation mode: exported so each stage (a separate bash process) shows the same milestone
+# output + heartbeat. Refresh the demo color palette now that --demo has been parsed.
+export RECON_DEMO="${RECON_DEMO:-0}"
+demo_init_color
+
 [ -n "$ENV" ] || { usage; die "--env is required"; }
 gate_known_env "$ENV"
+
+# --demo is PINNED to the sandbox account: a live demo must never disturb prod. Deny-by-default to any
+# env but sandbox (the idseq-support rehearsal account). This is belt-and-suspenders with gate_account
+# below -- sandbox resolves to STS-verified account 941377154785 -- so the chain is
+# --demo => env sandbox => proven-in-941377154785 before anything is created. Retargeting the demo to
+# another env is possible but must be DELIBERATE (RECON_DEMO_ENV=<env>); it is never sandbox by mistake.
+if [ "$RECON_DEMO" = "1" ]; then
+  DEMO_ENV="${RECON_DEMO_ENV:-sandbox}"
+  [ "$ENV" = "$DEMO_ENV" ] || die "--demo is pinned to '${DEMO_ENV}' and refuses env '${ENV}'.
+  A live demo must not touch prod. Run:  reconstitute.sh --env ${DEMO_ENV} --demo ...
+  (To deliberately demo a different env, set RECON_DEMO_ENV=<env> -- it defaults to sandbox.)"
+  # A demo APPLY must PROVE which account it is in -- never let the STS account guard be bypassed here.
+  if [ "$MODE" = "apply" ] && [ "${RECON_SKIP_ACCOUNT_CHECK:-0}" = "1" ]; then
+    die "--demo --apply must verify the target account: refusing RECON_SKIP_ACCOUNT_CHECK=1.
+  The STS account check proves we are in the sandbox account before anything is created."
+  fi
+fi
 
 if [ "$DO_LIST" = "1" ]; then
   echo "Environment: ${ENV}"
@@ -84,9 +115,22 @@ fi
 
 STAGES="${ONLY:-$STAGES_DEFAULT}"
 
-echo "=================================================================="
-echo " env-reconstitute  env=${ENV}  mode=${MODE}"
-echo "=================================================================="
+# Tier mechanism (see lib/tiers.sh). full (default, mechanism A): every stack ephemeral -- build from
+# scratch, tear all down. fast (mechanism B): keep the persistent tier (foundation, search) UP and recycle
+# only the ephemeral tier (data restored from RECON_DB_SNAPSHOT, app, addons, workflows). On-demand escape
+# hatches in fast mode: RECON_PERSIST_UPDATE=1 (re-apply persistent tier), RECON_PERSIST_TEARDOWN=1
+# (also destroy it).
+export RECON_MODE_TIER="${RECON_MODE_TIER:-full}"
+case "$RECON_MODE_TIER" in full | fast) ;; *) echo "REAL FAILURE: RECON_MODE_TIER must be 'full' or 'fast' (got '${RECON_MODE_TIER}')"; exit 1 ;; esac
+
+if demo_on; then
+  demo_banner "$_D_C" "env-reconstitute   env=${ENV}   mode=${MODE}   tier=${RECON_MODE_TIER}"
+else
+  echo "=================================================================="
+  echo " env-reconstitute  env=${ENV}  mode=${MODE}  tier=${RECON_MODE_TIER}"
+fi
+[ "$RECON_MODE_TIER" = "fast" ] && echo "   persistent tier KEPT (foundation, search)  persist_update=${RECON_PERSIST_UPDATE:-0} persist_teardown=${RECON_PERSIST_TEARDOWN:-0}  db_seed=${RECON_DB_SNAPSHOT:-<none>}"
+demo_on || echo "=================================================================="
 
 # THE GUARD GAUNTLET -- runs before any stage. Fails closed.
 run_guard_gauntlet "$ENV" "$MODE"
@@ -148,9 +192,10 @@ for stage in $STAGES; do
   [ -n "$match" ] || { echo "  stage '${stage}' has no script -- skipping"; continue; }
   echo ""
   echo "----- stage: ${stage} (${MODE}) -----"
+  sstart=$(date -u +%s)
   if bash "$match"; then
     RESULTS+=("${stage}=OK")
-    echo "----- ${stage}: OK -----"
+    if demo_on; then demo_ok "stage ${stage} complete  ($(demo_since "$sstart"))"; else echo "----- ${stage}: OK -----"; fi
   else
     RESULTS+=("${stage}=FAIL")
     echo "----- ${stage}: FAILED -----"
@@ -162,13 +207,24 @@ for stage in $STAGES; do
 done
 
 dur=$(( $(date -u +%s) - start_ts ))
+durstr="$(printf '%dm%02ds' $(( dur / 60 )) $(( dur % 60 )))"
 echo ""
-echo "=================================================================="
-echo " ${ENV} reconstitution ${MODE} complete in ${dur}s"
-printf '   %s\n' "${RESULTS[@]}"
-if [ "$MODE" = "plan" ]; then
-  echo ""
-  echo " This was a PLAN. Nothing was changed. Re-run with --apply (APPLY=1) to execute,"
-  echo " which will require the '${ENV}' guard gauntlet above to be satisfied."
+if demo_on && [ "$MODE" = "apply" ] && [ -n "${RECON_SMOKE_URL:-}" ]; then
+  # The money shot: env is fully reconstituted and PROVEN serving (verify GET / -> 2xx/3xx ran above).
+  demo_banner "$_D_G" "${ENV} is LIVE in ${durstr}" "->  ${RECON_SMOKE_URL}/"
+  printf '   %s\n' "${RESULTS[@]}"
+elif demo_on; then
+  demo_banner "$_D_C" "${ENV} reconstitution ${MODE} complete in ${durstr}"
+  printf '   %s\n' "${RESULTS[@]}"
+  [ "$MODE" = "plan" ] && echo " (PLAN only -- nothing changed. Re-run with --apply to execute.)"
+else
+  echo "=================================================================="
+  echo " ${ENV} reconstitution ${MODE} complete in ${dur}s"
+  printf '   %s\n' "${RESULTS[@]}"
+  if [ "$MODE" = "plan" ]; then
+    echo ""
+    echo " This was a PLAN. Nothing was changed. Re-run with --apply (APPLY=1) to execute,"
+    echo " which will require the '${ENV}' guard gauntlet above to be satisfied."
+  fi
+  echo "=================================================================="
 fi
-echo "=================================================================="
