@@ -147,8 +147,12 @@ module "eks" {
 }
 
 module "registries" {
-  source                   = "./modules/registries"
-  name                     = local.name
+  source = "./modules/registries"
+  name   = local.name
+  # CodeArtifact domain follows the env's branding prefix (dev -> "czid", seqtoid envs -> "seqtoid")
+  # instead of the module's hardcoded "czid" default. Consumers read the codeartifact_domain OUTPUT,
+  # so this only changes the resource's own name, never a reference.
+  codeartifact_domain      = var.name_prefix
   kms_key_arn              = aws_kms_key.app.arn
   ecr_repositories         = var.ecr_repositories
   pull_through_cache_rules = var.ecr_pull_through_cache_rules
