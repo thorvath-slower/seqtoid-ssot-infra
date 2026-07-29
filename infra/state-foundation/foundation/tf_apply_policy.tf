@@ -54,7 +54,7 @@ data "aws_iam_policy_document" "gha_tf_apply_scoped" {
       "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions",
       "iam:GetInstanceProfile", "iam:ListInstanceProfilesForRole", "iam:ListInstanceProfileTags",
       "batch:Describe*", "batch:ListJobs", "batch:ListTagsForResource",
-      "states:DescribeStateMachine", "states:ListTagsForResource",
+      "states:DescribeStateMachine", "states:ListTagsForResource", "states:ValidateStateMachineDefinition",
       "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetFunctionCodeSigningConfig",
       "lambda:GetPolicy", "lambda:ListVersionsByFunction",
       "events:DescribeRule", "events:ListTargetsByRule", "events:ListTagsForResource",
