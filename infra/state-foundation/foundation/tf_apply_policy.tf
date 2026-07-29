@@ -133,6 +133,10 @@ data "aws_iam_policy_document" "gha_tf_apply_scoped" {
     actions = [
       "states:CreateStateMachine", "states:UpdateStateMachine", "states:DeleteStateMachine",
       "states:TagResource", "states:UntagResource",
+      # The provider reads/manages versions + aliases as part of the state-machine lifecycle.
+      "states:ListStateMachineVersions", "states:PublishStateMachineVersion", "states:DeleteStateMachineVersion",
+      "states:ListStateMachineAliases", "states:CreateStateMachineAlias", "states:DescribeStateMachineAlias",
+      "states:UpdateStateMachineAlias", "states:DeleteStateMachineAlias", "states:ListTagsForResource",
     ]
     resources = ["arn:${local.partition}:states:${var.region}:${local.account_id}:stateMachine:${local.swipe_prefix}-*"]
   }
