@@ -235,6 +235,12 @@ module "swipe" {
   ]
   call_cache = true
 
+  # Required by the pinned swipe module (no default): strict-fullmatch regexes for intermediate files the
+  # sfn-io-helper deletes at the end of a Step Function run. Empty for this rehearsal env -- no extra
+  # cleanup, so all intermediates are retained (simpler + debuggable; a small storage cost). Set the real
+  # regex list here for prod-grade storage hygiene.
+  restricted_files = []
+
   # short-read-mngs (metagenomics) multi-stage machine. index-generation is OUT (separate workstream).
   sfn_template_files = {
     "short-read-mngs" = {
