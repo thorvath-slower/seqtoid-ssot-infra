@@ -106,6 +106,13 @@ del CLOUDFRONT_ENDPOINT
 # (AUTH0_DOMAIN is left as the cloned shared Auth0 tenant -- this env has no tenant of its own.)
 put GRAPHQL_FEDERATION_SERVICE_URL String "https://${DOMAIN}/graphqlfed"
 put AUTH0_CLI_AUDIENCE             String "https://${DOMAIN}"
+# SWIPE_APP_NAME: the pipeline namespace db:seed uses to build the SFN state-machine ARNs the app
+# dispatches to. MUST equal the workflows stack's app_name = idseq-swipe-<deployment_environment>. Jay's
+# LIVE idseq-swipe-staging-* is in this account, so staging uses a unique deployment_environment
+# (RECON_DEPLOYMENT_ENVIRONMENT, e.g. seqtoid-staging) -> idseq-swipe-seqtoid-staging. Without this the
+# app would seed idseq-swipe-staging-* and dispatch onto Jay's live pipeline (cross-env leak). Blank
+# RECON_DEPLOYMENT_ENVIRONMENT falls back to ENV (the legacy idseq-swipe-<env>, unchanged for other envs).
+put SWIPE_APP_NAME     String       "idseq-swipe-${RECON_DEPLOYMENT_ENVIRONMENT:-${ENV}}"
 # FRESH SECRET_KEY_BASE: do NOT ride the LIVE czid-staging session secret into the new env.
 put SECRET_KEY_BASE    SecureString "$(openssl rand -hex 64)"
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then

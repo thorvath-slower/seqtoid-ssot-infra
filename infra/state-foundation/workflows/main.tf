@@ -21,8 +21,14 @@ data "aws_partition" "current" {}
 
 locals {
   name = "${var.name_prefix}-${var.environment}" # seqtoid-sandbox
-  # swipe asset namespace -- MUST match db:seed's hardcoded idseq-swipe-<env> (see variables.tf).
-  app_name   = coalesce(var.swipe_app_name, "idseq-swipe-${var.environment}")
+  # The pipeline's deployment-environment identity (see variables.tf). Blank -> environment (unchanged
+  # for dev/sandbox); a unique token (e.g. seqtoid-staging) isolates from a live legacy idseq-swipe-<env>
+  # in the same account. idseq_utils/_run_chunk hardcodes the aligner job def + queue names off this.
+  deployment_environment = var.deployment_environment != "" ? var.deployment_environment : var.environment
+  # swipe asset namespace. The idseq-swipe- prefix is REQUIRED (idseq_utils builds the aligner job def as
+  # f"idseq-swipe-{DEPLOYMENT_ENVIRONMENT}-main"); isolation is via deployment_environment, not a rename.
+  # Must match the app's Chamber SWIPE_APP_NAME so db:seed's SFN ARNs point at these state machines.
+  app_name   = coalesce(var.swipe_app_name, "idseq-swipe-${local.deployment_environment}")
   account_id = data.aws_caller_identity.current.account_id
   partition  = data.aws_partition.current.partition
   # The FOUNDATION this pipeline reads (VPC / private subnets / app KMS / samples bucket) may differ from
@@ -127,8 +133,8 @@ data "aws_iam_policy_document" "batch_job" {
     resources = [
       "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-definition/${local.app_name}-main",
       "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-definition/${local.app_name}-main:*",
-      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${var.environment}-diamond-*",
-      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${var.environment}-minimap2-*",
+      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${local.deployment_environment}-diamond-*",
+      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${local.deployment_environment}-minimap2-*",
     ]
   }
   statement {
@@ -194,11 +200,13 @@ module "swipe" {
   tags     = local.tags
 
   # DEPLOYMENT_ENVIRONMENT drives the non-host-alignment fan-out: idseq_utils/_run_chunk reads it to
-  # build the aligner chunk-job queue names (idseq-<env>-{diamond,minimap2}-{SPOT,EC2}-normal, created in
-  # alignment_fanout.tf). swipe sets it on the batch job definition AND appends it to WDL_PASSTHRU_ENVVARS
-  # so miniwdl forwards it into the RunAlignment task container. Without it the alignment stage KeyErrors.
+  # build the aligner chunk-job queue names (idseq-<DE>-{diamond,minimap2}-{SPOT,EC2}-normal, created in
+  # alignment_fanout.tf) AND the aligner job definition (f"idseq-swipe-{DE}-main" == this module's
+  # app_name-main). swipe sets it on the batch job definition AND appends it to WDL_PASSTHRU_ENVVARS so
+  # miniwdl forwards it into the RunAlignment task container. Without it the alignment stage KeyErrors.
+  # local.deployment_environment (not var.environment) so a unique token isolates the fan-out per env.
   extra_env_vars = {
-    DEPLOYMENT_ENVIRONMENT = var.environment
+    DEPLOYMENT_ENVIRONMENT = local.deployment_environment
     # Repoint the alignment fan-out's aligner-WDL fetch (idseq_utils) off the hardcoded upstream
     # idseq-workflows bucket (cross-account, 403) onto THIS env's own workflows bucket, where
     # upload-wdls.sh places diamond/minimap2 WDLs. Read by the patched batch_run_helpers.py.

@@ -87,8 +87,14 @@ for stack in $STACKS_REVERSE; do
         # reference the domain. Mismatched vars mis-plan a destroy.
         ARGS="${ARGS} -var=manage_opensearch=false"
         ;;
-      state-foundation/search | state-foundation/addons | state-foundation/app | state-foundation/workflows)
+      state-foundation/search | state-foundation/addons | state-foundation/app)
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        ;;
+      state-foundation/workflows)
+        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        # Must match the apply: deployment_environment names the swipe app + aligner queues, so the destroy
+        # plan must reference the same names (a mismatched var mis-plans the destroy). Blank -> environment.
+        [ -n "${RECON_DEPLOYMENT_ENVIRONMENT:-}" ] && ARGS="${ARGS} -var=deployment_environment=${RECON_DEPLOYMENT_ENVIRONMENT}"
         ;;
     esac
     if [ "${RECON_MODE}" = "apply" ]; then

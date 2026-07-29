@@ -61,8 +61,14 @@ for stack in $STACKS_FORWARD; do
         # the web-pod deploy. Blank -> unchanged from-scratch behavior (empty cluster, migrate builds schema).
         [ -n "${RECON_DB_SNAPSHOT:-}" ] && ARGS="${ARGS} -var=db_snapshot_identifier=${RECON_DB_SNAPSHOT}"
         ;;
-      state-foundation/search | state-foundation/addons | state-foundation/app | state-foundation/workflows)
+      state-foundation/search | state-foundation/addons | state-foundation/app)
         [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        ;;
+      state-foundation/workflows)
+        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
+        # deployment_environment isolates the swipe app_name + aligner queues from a live legacy
+        # idseq-swipe-<env> sharing the account (blank -> the stack falls back to environment).
+        [ -n "${RECON_DEPLOYMENT_ENVIRONMENT:-}" ] && ARGS="${ARGS} -var=deployment_environment=${RECON_DEPLOYMENT_ENVIRONMENT}"
         ;;
     esac
     if [ "${RECON_MODE}" = "apply" ]; then

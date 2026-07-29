@@ -12,12 +12,29 @@ variable "environment" {
   default = "sandbox"
 }
 
-# The swipe namespace = the app's HARDCODED expectation. db:seed (lib/seed_resources/app_configs.rb)
-# builds the pipeline SFN ARNs as arn:...:stateMachine:idseq-swipe-<env>-{short-read-mngs,default}-wdl,
-# so the swipe state machines MUST be named idseq-swipe-<env>-* or dispatch hits StateMachineDoesNotExist
-# (#385). Empty -> idseq-swipe-<env>. The fresh-seqtoid rename (seqtoid-swipe-*) requires a matching
-# db:seed change in the app first.
+# The swipe namespace. db:seed builds the pipeline SFN ARNs as
+# arn:...:stateMachine:<swipe_app_name>-{short-read-mngs,default}-wdl (seqtoid-web derives swipe_app_name
+# from ENV[SWIPE_APP_NAME], default idseq-swipe-<env>), and idseq_utils/_run_chunk hardcodes the aligner
+# job definition as f"idseq-swipe-{DEPLOYMENT_ENVIRONMENT}-main". So the swipe app_name MUST keep the
+# literal idseq-swipe- prefix -- renaming it (e.g. seqtoid-swipe-*) breaks the aligner job-def lookup.
+# Isolation from a live legacy idseq-swipe-<env> in the SAME account is therefore done by making
+# DEPLOYMENT_ENVIRONMENT unique (see deployment_environment below), NOT by renaming the prefix.
+# Empty -> idseq-swipe-<deployment_environment>. Override only for a bespoke namespace.
 variable "swipe_app_name" {
+  type    = string
+  default = ""
+}
+
+# The pipeline's "deployment environment" identity. idseq_utils/_run_chunk (the non-host-alignment
+# fan-out) hardcodes BOTH names off it: job_definition = f"idseq-swipe-{DEPLOYMENT_ENVIRONMENT}-main"
+# and job_queue = f"idseq-{DEPLOYMENT_ENVIRONMENT}-{aligner}-{SPOT|EC2}-normal". Blank -> environment
+# (unchanged for dev/sandbox, where idseq-swipe-<env> does not collide). Set to a UNIQUE token (e.g.
+# seqtoid-staging) when a LIVE legacy idseq-swipe-<env>/idseq-<env>-* exists in the same account (the
+# staging account: Jay's czid-staging owns idseq-swipe-staging-* + idseq-staging-{diamond,minimap2}-*),
+# so this pipeline's swipe app_name (idseq-swipe-<deployment_environment>), state machines, aligner
+# queues, lambdas, roles + SGs are all uniquely named. Must match the app's Chamber SWIPE_APP_NAME
+# (=idseq-swipe-<deployment_environment>) so dispatch targets these state machines, not the legacy ones.
+variable "deployment_environment" {
   type    = string
   default = ""
 }

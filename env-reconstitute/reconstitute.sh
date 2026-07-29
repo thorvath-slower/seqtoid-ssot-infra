@@ -146,6 +146,11 @@ export RECON_VPC_CIDR="${RECON_VPC_CIDR:-$(policy "$ENV" vpc_cidr "")}"
 # fresh builds (sandbox, prod-preview) use `seqtoid` so the NEW resources carry the new naming scheme
 # without renaming any live object. Blank -> foundation default.
 export RECON_NAME_PREFIX="${RECON_NAME_PREFIX:-$(policy "$ENV" name_prefix "")}"
+# Pipeline deployment-environment identity (workflows stack -var=deployment_environment + Chamber
+# SWIPE_APP_NAME). Blank -> the stack falls back to environment (unchanged for dev/sandbox). Set to a
+# unique token (e.g. seqtoid-staging) where a live legacy idseq-swipe-<env> shares the account, so the
+# swipe app_name (idseq-swipe-<deployment_environment>) + aligner queues never collide. See envs.conf.
+export RECON_DEPLOYMENT_ENVIRONMENT="${RECON_DEPLOYMENT_ENVIRONMENT:-$(policy "$ENV" deployment_environment "")}"
 # Whether the foundation creates the account-global GitHub OIDC provider (false = data-source the
 # existing one; needed where it already exists, e.g. sandbox's legacy account). Default true.
 export RECON_CREATE_GITHUB_OIDC="${RECON_CREATE_GITHUB_OIDC:-$(policy "$ENV" create_github_oidc true)}"

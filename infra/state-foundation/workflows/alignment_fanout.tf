@@ -27,7 +27,9 @@ locals {
   batch_service_role_arn = "arn:${local.partition}:iam::${local.account_id}:role/${local.app_name}-batch-service"
 
   # The 4 queues _run_chunk addresses -> which compute environment each maps onto. The queue NAME uses the
-  # literal "idseq-<env>-" prefix the pipeline hardcodes (NOT name_prefix, which is seqtoid).
+  # literal "idseq-<deployment_environment>-" prefix the pipeline hardcodes (NOT name_prefix). For envs
+  # that share an account with a live legacy idseq-<env>-* fleet (staging), deployment_environment is set
+  # to a unique token so these queues (idseq-seqtoid-staging-*) never collide with the legacy idseq-staging-*.
   aligner_queues = {
     "diamond-SPOT"  = "spot"
     "diamond-EC2"   = "on_demand"
@@ -131,7 +133,7 @@ resource "aws_batch_compute_environment" "aligner" {
 # --- The 4 queues _run_chunk submits to -----------------------------------------------------------
 resource "aws_batch_job_queue" "aligner" {
   for_each = local.aligner_queues
-  name     = "idseq-${var.environment}-${each.key}-normal"
+  name     = "idseq-${local.deployment_environment}-${each.key}-normal"
   state    = "ENABLED"
   priority = 10
   compute_environments = [
