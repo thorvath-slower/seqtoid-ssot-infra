@@ -172,6 +172,16 @@ data "aws_iam_policy_document" "perms" {
     actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
     resources = [data.aws_rds_cluster.aurora.master_user_secret[0].secret_arn]
   }
+  # The JWT signing key (scripts/token_auth.py reads <ENVIRONMENT>/czid-services-private-key from Secrets
+  # Manager to mint/validate the app's identity tokens). Without this the token-auth path 500s
+  # (IdentityController::TokenCreationError) and the browser local-upload flow, which needs that token,
+  # fails. Name is fixed by ENVIRONMENT (= var.environment), so it resolves per env.
+  statement {
+    sid       = "ReadServicesPrivateKey"
+    effect    = "Allow"
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    resources = ["arn:${local.partition}:secretsmanager:${var.region}:${local.account_id}:secret:${var.environment}/czid-services-private-key-*"]
+  }
   # Decrypt SecureString params + the S3 SSE key (both the shared foundation app key).
   statement {
     sid       = "DecryptAppKey"
