@@ -2,7 +2,7 @@
 # foundation/main.tf — the shared (cloud-edition) foundation
 # -----------------------------------------------------------------------------
 # Owns the long-lived infra every downstream CZ ID stack inherits: network, EKS,
-# the shared app KMS key, OpenBao's unseal infra, registries, GitHub-OIDC, and
+# the shared app KMS key, registries, GitHub-OIDC, and
 # the shared least-privilege roles. Everything here is published through
 # outputs.tf (the inheritance contract) and read via terraform_remote_state.
 # =============================================================================
@@ -23,9 +23,14 @@ data "aws_partition" "current" {}
 locals {
   name         = "${var.name_prefix}-${var.environment}"
   cluster_name = "${var.name_prefix}-${var.environment}"
-  azs          = slice(data.aws_availability_zones.available.names, 0, var.az_count)
-  account_id   = data.aws_caller_identity.current.account_id
-  partition    = data.aws_partition.current.partition
+  # sort(): aws_availability_zones.available.names has NO guaranteed order, and aws_subnet.availability_zone
+  # is FORCE-NEW. Without sort, a later apply can reshuffle the AZ->subnet mapping and plan to DESTROY +
+  # recreate every VPC subnet (incident 2026-07-26: a -target apply detonated exactly this, deleting the
+  # nodegroup and attempting to delete the subnets + RDS ENI, stopped only by DependencyViolation). Sorting
+  # pins a deterministic order that matches the live subnets (created 2a/2b/2c), making applies stable.
+  azs        = slice(sort(data.aws_availability_zones.available.names), 0, var.az_count)
+  account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
 
   tags = merge({
     Project     = "cz-id-stack"
@@ -49,18 +54,37 @@ resource "aws_kms_key" "app" {
   # grant enables.
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid       = "EnableRootAccount"
-      Effect    = "Allow"
-      Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
-      Action    = "kms:*"
-      Resource  = "*"
-    }]
+    Statement = [
+      {
+        Sid       = "EnableRootAccount"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        # The SWIPE pipeline roles (sfn-io-helper Lambdas + Batch job/instance roles, created by the
+        # workflows stack's swipe module as idseq-swipe-<env>-*) read/write the samples + workflows
+        # buckets, which are SSE-KMS'd with THIS key. swipe grants them S3 but has no knowledge of this
+        # external CMK, so without this grant preprocess_input fails GetObject with kms:Decrypt AccessDenied.
+        # Named by ArnLike condition, not a role ARN, because those roles do not exist yet at foundation
+        # apply time (see [[iam-trust-cannot-name-absent-principal]]).
+        Sid       = "AllowSwipePipelineRoles"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:DescribeKey"]
+        Resource  = "*"
+        Condition = {
+          ArnLike = { "aws:PrincipalArn" = "arn:${local.partition}:iam::${local.account_id}:role/idseq-swipe-${var.environment}-*" }
+        }
+      },
+    ]
   })
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  # No prevent_destroy: env-reconstitute must be able to tear down + rebuild this foundation, and
+  # prevent_destroy (which can't be made per-env -- it must be a literal) would hard-block the
+  # sanctioned teardown. The reconstitute guard gauntlet (typed phrase / understand-flag / prod's
+  # full gauntlet + blank prod account) is the protection; a rebuilt env gets a fresh key.
 }
 
 resource "aws_kms_alias" "app" {
@@ -69,13 +93,26 @@ resource "aws_kms_alias" "app" {
 }
 
 # --- GitHub Actions OIDC provider (no static AWS keys in CI; Principle VII) ---
+# The provider is ACCOUNT-GLOBAL: exactly one per URL per account. A fresh account creates it; an
+# account that already has one (e.g. sandbox's legacy env) must data-source it instead, or the apply
+# 409s (EntityAlreadyExists). var.create_github_oidc_provider toggles this per env.
 resource "aws_iam_openid_connect_provider" "github" {
+  count          = var.create_github_oidc_provider ? 1 : 0
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
   # AWS validates GitHub's OIDC certs against its trusted CA; the thumbprint is
   # required by the API but no longer the trust anchor. This is the documented value.
   thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1"]
   tags            = local.tags
+}
+
+data "aws_iam_openid_connect_provider" "github" {
+  count = var.create_github_oidc_provider ? 0 : 1
+  url   = "https://token.actions.githubusercontent.com"
+}
+
+locals {
+  github_oidc_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
 }
 
 # --- Modules ------------------------------------------------------------------
@@ -109,17 +146,13 @@ module "eks" {
   tags = local.tags
 }
 
-module "openbao" {
-  source            = "./modules/openbao"
-  name              = local.name
-  oidc_provider_arn = module.eks.oidc_provider_arn
-  oidc_provider_url = module.eks.oidc_provider_url
-  tags              = local.tags
-}
-
 module "registries" {
-  source                   = "./modules/registries"
-  name                     = local.name
+  source = "./modules/registries"
+  name   = local.name
+  # CodeArtifact domain follows the env's branding prefix (dev -> "czid", seqtoid envs -> "seqtoid")
+  # instead of the module's hardcoded "czid" default. Consumers read the codeartifact_domain OUTPUT,
+  # so this only changes the resource's own name, never a reference.
+  codeartifact_domain      = var.name_prefix
   kms_key_arn              = aws_kms_key.app.arn
   ecr_repositories         = var.ecr_repositories
   pull_through_cache_rules = var.ecr_pull_through_cache_rules
@@ -137,7 +170,7 @@ data "aws_iam_policy_document" "gha_assume" {
     effect  = "Allow"
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.github.arn]
+      identifiers = [local.github_oidc_arn]
     }
     condition {
       test     = "StringEquals"
@@ -186,7 +219,7 @@ data "aws_iam_policy_document" "gha_deploy_perms" {
 }
 
 # --- external-secrets: IRSA role for the External Secrets Operator -----------
-# Used during the SM/SSM -> OpenBao migration window to read legacy secrets.
+# Reads legacy SecretsManager/SSM secrets into the cluster (External Secrets Operator).
 data "aws_iam_policy_document" "eso_assume" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]

@@ -1,0 +1,141 @@
+# Staging Readiness Gate -- phase registry.
+#
+# Every phase is BLOCKING (Tom, 2026-07-24: "any REAL failure is a whole failure").
+# The only tiering is REAL vs TRANSIENT, handled by lib/classify.py, not by tiers here.
+#
+# status:
+#   real  -- implemented and runs for effect
+#   stub  -- deliberately not implemented yet; the runner reports it as SKIPPED-STUB and
+#            the gate verdict is NOT_READY (a stub can never be counted as a pass).
+#
+# depends_on enforces ordering. Destructive phases run last so a chaos-induced failure
+# is never mistaken for a functional defect.
+
+phases:
+  - id: artifact_integrity
+    title: Artifact integrity and provenance
+    question: Is this the exact artifact we built, signed and scanned?
+    status: real
+    runner: phases/artifact_integrity.sh
+    timeout_s: 600
+    retry_budget: 2
+    depends_on: []
+
+  - id: migration
+    title: Schema migration and reversibility
+    question: Do migrations apply to a prod-shaped DB, and can they roll back?
+    status: real
+    runner: phases/migration.sh
+    timeout_s: 2400
+    retry_budget: 1
+    depends_on: [artifact_integrity]
+
+  - id: boot_config
+    title: Boot and config parity
+    question: Does it boot with target-env config, with every required key present?
+    status: real
+    runner: phases/boot_config.sh
+    timeout_s: 900
+    retry_budget: 2
+    depends_on: [artifact_integrity]
+
+  - id: contract_api
+    title: Contract surface
+    question: GraphQL SDL / REST / job payloads unchanged or intentionally versioned?
+    status: real
+    runner: phases/contract_api.sh
+    timeout_s: 900
+    retry_budget: 2
+    depends_on: [artifact_integrity]
+
+  - id: unit_coverage
+    title: Unit and integration suites with coverage floors
+    question: Do the full RSpec and Jest suites pass at or above the coverage floors?
+    status: real
+    runner: phases/unit_coverage.sh
+    timeout_s: 5400
+    retry_budget: 1
+    depends_on: [artifact_integrity]
+
+  - id: integration_suite
+    title: Cross-component integration
+    question: Do web + MySQL8 + OpenSearch + Redis + S3 work together?
+    status: real
+    runner: phases/integration_suite.sh
+    timeout_s: 3600
+    retry_budget: 2
+    depends_on: [boot_config, migration]
+
+  - id: browser_e2e
+    title: Browser user journeys
+    question: Do the real end-user journeys work in a browser?
+    status: real
+    runner: phases/browser_e2e.sh
+    timeout_s: 5400
+    retry_budget: 2
+    depends_on: [boot_config]
+
+  - id: pipeline_aupr
+    title: Pipeline scientific correctness
+    question: Does the real SFN+Batch pipeline still produce correct results (AUPR >= 0.98)?
+    status: real
+    runner: phases/pipeline_aupr.sh
+    timeout_s: 21600
+    retry_budget: 1
+    depends_on: [integration_suite]
+    metric:
+      name: aupr
+      threshold: 0.98
+      direction: higher_is_better
+
+  - id: data_integrity
+    title: Reference data integrity
+    question: Taxon lineage / NT / NR consistent, no orphan taxids, index parity?
+    status: real
+    runner: phases/data_integrity.sh
+    timeout_s: 3600
+    retry_budget: 2
+    depends_on: [migration]
+
+  - id: security
+    title: Security and compliance
+    question: CVEs, secrets, DAST, authz matrix, export-control fail-closed?
+    status: real
+    runner: phases/security.sh
+    timeout_s: 3600
+    retry_budget: 2
+    depends_on: [artifact_integrity]
+
+  - id: load_soak
+    title: Load and soak
+    question: Latency SLOs hold at expected concurrency, with no degradation over hours?
+    status: real
+    runner: phases/load_soak.sh
+    timeout_s: 10800
+    retry_budget: 1
+    destructive: true
+    depends_on: [browser_e2e, pipeline_aupr]
+    metric:
+      name: p95_ms
+      regression_tolerance_pct: 10
+      direction: lower_is_better
+
+  - id: chaos_resilience
+    title: Chaos and recovery
+    question: Does it survive pod evict / DB failover / OpenSearch loss AND recover?
+    status: real
+    runner: phases/chaos_resilience.sh
+    timeout_s: 7200
+    retry_budget: 1
+    destructive: true
+    shared_fate: true
+    depends_on: [browser_e2e, pipeline_aupr]
+
+  - id: observability
+    title: Observability proof
+    question: Does a synthetic fault actually fire and route an alert?
+    status: real
+    runner: phases/observability.sh
+    timeout_s: 1800
+    retry_budget: 2
+    depends_on: [chaos_resilience]

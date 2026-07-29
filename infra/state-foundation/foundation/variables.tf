@@ -62,8 +62,12 @@ variable "eks_node_max_size" {
 }
 
 variable "eks_node_desired_size" {
-  type    = number
-  default = 3
+  type = number
+  # 4 (was 3): the app workload fills ~2 of 3 m6i.large nodes, leaving no room for a 2nd seqtoid-web
+  # replica on a SEPARATE node (the chart's HARD hostname topology spread). Unlike dev's Karpenter, this
+  # managed nodegroup does not auto-provision to satisfy an unschedulable pod, so HA web (>=2 replicas on
+  # different nodes) needs the extra node. Surfaced by the chaos gameday's single-replica finding.
+  default = 4
 }
 
 variable "eks_public_access_cidrs" {
@@ -104,10 +108,48 @@ variable "github_deploy_ref" {
   default     = "refs/heads/main"
 }
 
+# The pipeline's deployment_environment (see workflows stack). Foundation needs it ONLY to scope the
+# tf-apply role's IAM permissions to this env's isolated swipe roles (idseq-swipe-<deployment_environment>-*)
+# rather than the broader idseq-swipe-* which, in a shared account, would overlap a live legacy env's roles.
+# Blank -> environment (unchanged for envs that do not isolate).
+variable "deployment_environment" {
+  type    = string
+  default = ""
+}
+
+# --- GitHub Actions terraform-apply role (see tf_apply_role.tf) ----------------
+variable "create_tf_apply_role" {
+  description = "Create the GitHub Actions OIDC terraform-apply role for this env (tf_apply_role.tf)."
+  type        = bool
+  default     = true
+}
+
+variable "tf_apply_org" {
+  description = "GitHub org that owns the ssot-infra repo the tf-apply workflow runs in (OIDC trust)."
+  type        = string
+  default     = "IT-Academic-Research-Services"
+}
+
+variable "tf_apply_repo" {
+  description = "Repo the tf-apply workflow runs in; the OIDC sub is repo:<org>/<repo>:environment:tf-apply-<env>."
+  type        = string
+  default     = "seqtoid-ssot-infra"
+}
+
+variable "tf_apply_managed_policy_arns" {
+  description = "Policy ARNs to attach to the tf-apply role. FAIL-CLOSED default [] = inert until a reviewed policy is set."
+  type        = list(string)
+  default     = []
+}
+
 # --- Registries ---------------------------------------------------------------
 variable "ecr_repositories" {
-  type    = list(string)
-  default = ["seqtoid-web", "graphql-federation", "seqtoid-workflows"]
+  type = list(string)
+  # NOT seqtoid-web: the app image lives in a PERSISTENT, simple-named `seqtoid-web` repo (see
+  # infra/app-registry/) that survives reconstitute, which is what the chart values pull. A foundation
+  # copy would be a redundant namespaced repo (seqtoid-<env>/seqtoid-web) the app never uses AND would
+  # false-trip the name-collision preflight against the persistent repo.
+  default = ["graphql-federation", "seqtoid-workflows"]
 }
 
 # ECR pull-through cache rules for public base images (GA-#511). Defaults in the
@@ -133,6 +175,12 @@ variable "tags" {
   description = "Extra tags merged into every resource."
   type        = map(string)
   default     = {}
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create the account-global GitHub Actions OIDC provider. Set false when the account already has one (a singleton per URL) -- the foundation then data-sources it. Default true (fresh account)."
+  type        = bool
+  default     = true
 }
 
 # --- Observability (CZID-364) -------------------------------------------------

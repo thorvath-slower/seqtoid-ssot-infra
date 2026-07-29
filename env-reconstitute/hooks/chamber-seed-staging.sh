@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# chamber-seed hook for the STAGING env. Run by the bootstrap stage (before the app-of-apps) so the
+# app pods have a complete Chamber config the moment they start.
+#
+# WHY A CLONE: the seqtoid-web app reads ~36 Chamber keys (secret_key_base, DB_*, ES_ADDRESS, S3
+# buckets, API keys, ...). The staging account's LIVE legacy czid-staging left a nearly-complete
+# working set at /idseq-staging-web/* -- but that is the legacy idseq-named path (and is LIVE). So we
+# CLONE the full set IN-ACCOUNT to the fresh seqtoid path /seqtoid-staging-web/* (the chart's
+# secrets.chamber.service = seqtoid-staging-web reads this) WITHOUT touching the legacy path, then
+# REPOINT only the infra keys (DB / Redis / S3 / domain) to the resources provision just built.
+#
+# Difference from sandbox: (1) DOMAIN is derived from RECON_SMOKE_URL (reconstitute exports that, not
+# RECON_SMOKE_HOST); (2) the SFN ARN uses the RESOLVED account, not a sandbox fallback; (3) a FRESH
+# SECRET_KEY_BASE is generated rather than reusing the LIVE czid-staging one (cleaner isolation).
+#
+# Idempotent (every put uses --overwrite). Fails closed.
+set -euo pipefail
+
+PFX="${RECON_NAME_PREFIX:-seqtoid}"
+ENV="${RECON_ENV:-staging}"
+REGION="${RECON_REGION:-us-west-2}"
+NAME="${PFX}-${ENV}"                 # seqtoid-staging
+SRC="/idseq-${ENV}-web"             # legacy chamber (nearly-complete working set), READ-ONLY
+DST="/${PFX}-${ENV}-web"            # fresh seqtoid chamber the chart reads
+KMS_ALIAS="alias/${NAME}-app"        # foundation app key, for SecureString re-encryption
+# reconstitute exports RECON_SMOKE_URL (e.g. https://staging.seqtoid.org); derive the bare host.
+DOMAIN="${RECON_SMOKE_URL#https://}"; DOMAIN="${DOMAIN%%/*}"; DOMAIN="${DOMAIN:-staging.seqtoid.org}"
+
+echo "[chamber-seed] cloning ${SRC}/* -> ${DST}/* then repointing infra keys (region ${REGION})"
+command -v aws >/dev/null || { echo "REAL FAILURE: aws CLI not available"; exit 1; }
+
+# --- 1. Clone every source param to the fresh path, preserving type + value --------------------
+SRC_LIST="$(aws ssm get-parameters-by-path --path "$SRC" --recursive --region "$REGION" \
+  --query 'Parameters[].Name' --output text 2>/dev/null | tr '\t' '\n')"
+[ -n "$SRC_LIST" ] || { echo "REAL FAILURE: no params under ${SRC} to clone (legacy chamber missing?)"; exit 1; }
+echo "[chamber-seed] cloning $(printf '%s\n' "$SRC_LIST" | grep -c .) params"
+
+while IFS= read -r full; do
+  [ -n "$full" ] || continue
+  key="${full#$SRC/}"
+  ptype="$(aws ssm get-parameter --name "$full" --region "$REGION" --query 'Parameter.Type' --output text 2>/dev/null)"
+  pval="$(aws ssm get-parameter --name "$full" --with-decryption --region "$REGION" --query 'Parameter.Value' --output text 2>/dev/null)"
+  if [ "$ptype" = "SecureString" ]; then
+    aws ssm put-parameter --name "${DST}/${key}" --type SecureString --key-id "$KMS_ALIAS" \
+      --value "$pval" --overwrite --region "$REGION" >/dev/null
+  else
+    aws ssm put-parameter --name "${DST}/${key}" --type "$ptype" \
+      --value "$pval" --overwrite --region "$REGION" >/dev/null
+  fi
+done <<EOF
+$SRC_LIST
+EOF
+
+# --- 2. Repoint the infra keys to the freshly-built resources ----------------------------------
+put() { # put <KEY> <TYPE> <VALUE>
+  local key="$1" type="$2" val="$3"
+  [ -n "$val" ] || { echo "REAL FAILURE: empty value computed for ${key}"; exit 1; }
+  if [ "$type" = "SecureString" ]; then
+    aws ssm put-parameter --name "${DST}/${key}" --type SecureString --key-id "$KMS_ALIAS" --value "$val" --overwrite --region "$REGION" >/dev/null
+  else
+    aws ssm put-parameter --name "${DST}/${key}" --type String --value "$val" --overwrite --region "$REGION" >/dev/null
+  fi
+}
+
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+WRITER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].Endpoint' --output text)"
+READER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].ReaderEndpoint' --output text)"
+SECRET_ARN="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].MasterUserSecret.SecretArn' --output text)"
+DB_PW="$(aws secretsmanager get-secret-value --secret-id "$SECRET_ARN" --region "$REGION" --query 'SecretString' --output text | python3 -c 'import sys,json; print(json.load(sys.stdin)["password"])')"
+MASTER_USER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].MasterUsername' --output text)"
+REDIS="$(aws elasticache describe-replication-groups --replication-group-id "${NAME}-redis" --region "$REGION" --query 'ReplicationGroups[0].NodeGroups[0].PrimaryEndpoint.Address' --output text)"
+ES_ENDPOINT="$(aws opensearch describe-domain --domain-name "${NAME}-heatmap-es" --region "$REGION" --query 'DomainStatus.Endpoints.vpc' --output text 2>/dev/null)"
+
+echo "[chamber-seed] repointing DB=${WRITER} redis=${REDIS} bucket=${NAME}-samples domain=${DOMAIN}"
+put RDS_ADDRESS        String       "$WRITER"
+put RDS_READER_ADDRESS String       "$READER"
+put DB_NAME            String       "${RECON_DB_NAME:-idseq}"
+put DB_USERNAME        String       "$MASTER_USER"
+put DB_PASSWORD        SecureString  "$DB_PW"
+put db_password        SecureString  "$DB_PW"      # legacy lowercase key some code paths read
+put REDISCLOUD_URL     String       "redis://${REDIS}:6379"
+put SAMPLES_BUCKET_NAME String      "${NAME}-samples"
+put AWS_ACCOUNT_ID     String       "$ACCOUNT"
+put AWS_REGION         String       "$REGION"
+put SERVER_DOMAIN      String       "$DOMAIN"
+put BASEURL            String       "https://${DOMAIN}"
+put S3_DATABASE_BUCKET  String      "${RECON_REFERENCE_BUCKET:-seqtoid-public-references}"
+put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
+# SFN notifications SQS: repoint off the cloned legacy value to THIS env's own queue, in THIS account
+# (the cloned value points at a dev/legacy queue this IRSA can't read -> shoryuken CrashLoop on boot).
+# name_prefix scopes the name (seqtoid-swipe-staging) so it never collides with Jay's LIVE legacy
+# idseq-swipe-staging-web-sfn-notifications-queue in this same account. Matches app/main.tf.
+put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
+# Host-derived keys the clone dragged in from the legacy staging.seqtoid.org config:
+# CZID_CLOUDFRONT_ENDPOINT (+ its CLOUDFRONT_ENDPOINT alias) is the LEGACY CDN asset host
+# (assets.staging.seqtoid.org). staging.rb sets `config.asset_host = ENV["CZID_CLOUDFRONT_ENDPOINT"]`, so a
+# cloned value makes the app emit asset URLs at the legacy host -> 404 -> BLANK PAGE. This env has no CDN
+# of its own; an ABSENT key yields asset_host = nil -> assets served same-origin. DELETE both (mirrors
+# seqtoid-web lib/tasks/sandbox.rake, which deletes the same two keys for the sandbox env).
+del() { aws ssm delete-parameter --name "${DST}/$1" --region "$REGION" >/dev/null 2>&1 || true; }
+del CZID_CLOUDFRONT_ENDPOINT
+del CLOUDFRONT_ENDPOINT
+# GraphQL federation + CLI-token audience were cloned pointing at the LIVE legacy host
+# (staging.seqtoid.org = Jay's env). Repoint to THIS env's own host so they never reach the legacy env.
+# Web login is unaffected: it uses AUTH0_LOGIN_AUDIENCE, deliberately decoupled from AUTH0_CLI_AUDIENCE.
+# (AUTH0_DOMAIN is left as the cloned shared Auth0 tenant -- this env has no tenant of its own.)
+put GRAPHQL_FEDERATION_SERVICE_URL String "https://${DOMAIN}/graphqlfed"
+put AUTH0_CLI_AUDIENCE             String "https://${DOMAIN}"
+# SWIPE_APP_NAME: the pipeline namespace db:seed uses to build the SFN state-machine ARNs the app
+# dispatches to. MUST equal the workflows stack's app_name = idseq-swipe-<deployment_environment>. Jay's
+# LIVE idseq-swipe-staging-* is in this account, so staging uses a unique deployment_environment
+# (RECON_DEPLOYMENT_ENVIRONMENT, e.g. seqtoid-staging) -> idseq-swipe-seqtoid-staging. Without this the
+# app would seed idseq-swipe-staging-* and dispatch onto Jay's live pipeline (cross-env leak). Blank
+# RECON_DEPLOYMENT_ENVIRONMENT falls back to ENV (the legacy idseq-swipe-<env>, unchanged for other envs).
+put SWIPE_APP_NAME     String       "idseq-swipe-${RECON_DEPLOYMENT_ENVIRONMENT:-${ENV}}"
+# FRESH SECRET_KEY_BASE: do NOT ride the LIVE czid-staging session secret into the new env.
+put SECRET_KEY_BASE    SecureString "$(openssl rand -hex 64)"
+if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
+  put ES_ADDRESS         String       "https://${ES_ENDPOINT}"
+  put HEATMAP_ES_ADDRESS String       "https://${ES_ENDPOINT}"
+fi
+
+echo "[chamber-seed] OK -- ${DST}/* seeded (cloned base + fresh infra pointers + fresh SECRET_KEY_BASE)."
+echo "[chamber-seed] NOTE: ES/heatmap + graphql keys stay at legacy pointers until those are stood up."

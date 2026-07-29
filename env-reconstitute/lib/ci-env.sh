@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# lib/ci-env.sh -- resolve ONE env's config from envs.conf for the CI tf-apply workflow.
+#
+# Emits shell `KEY=VALUE` lines on stdout (RECON_* consumed by lib/stack-vars.sh + CI_* helpers the
+# workflow needs). The workflow appends them to $GITHUB_ENV. SSOT via policy() so CI and the reconstitute
+# stages read the exact same config -- no second copy of the per-env values.
+set -euo pipefail
+ENV="${1:?usage: ci-env.sh <env>}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export ENVS_CONF="${ENVS_CONF:-${HERE}/../config/envs.conf}"
+. "${HERE}/policy.sh"
+
+# Fail closed: an env must be explicitly enabled AND have a backend before CI may touch it.
+[ "$(policy "$ENV" enabled false)" = "true" ] || { echo "ci-env: env '${ENV}' is not enabled=true in envs.conf" >&2; exit 1; }
+BACKEND="$(policy "$ENV" backend_hcl "")"
+[ -n "$BACKEND" ] || { echo "ci-env: env '${ENV}' has no backend_hcl in envs.conf (not wired for CI apply)" >&2; exit 1; }
+ACCOUNT="$(policy "$ENV" aws_account "")"
+[ -n "$ACCOUNT" ] || { echo "ci-env: env '${ENV}' has no aws_account in envs.conf" >&2; exit 1; }
+
+echo "RECON_ENV=${ENV}"
+echo "RECON_NAME_PREFIX=$(policy "$ENV" name_prefix "")"
+echo "RECON_DEPLOYMENT_ENVIRONMENT=$(policy "$ENV" deployment_environment "")"
+echo "RECON_VPC_CIDR=$(policy "$ENV" vpc_cidr "")"
+echo "RECON_SINGLE_NAT=$(policy "$ENV" single_nat false)"
+echo "RECON_CREATE_GITHUB_OIDC=$(policy "$ENV" create_github_oidc true)"
+echo "CI_AWS_ACCOUNT=${ACCOUNT}"
+echo "CI_REGION=$(policy "$ENV" region us-west-2)"
+echo "CI_BACKEND_HCL=${BACKEND}"
+echo "CI_NAME_PREFIX=$(policy "$ENV" name_prefix "")"

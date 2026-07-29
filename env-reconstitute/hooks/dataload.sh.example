@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# TEMPLATE for hooks/dataload-<env>.sh -- copy to dataload-<env>.sh and `chmod +x` to activate.
+# Not picked up while named *.example (the stage only runs an EXECUTABLE hooks/dataload-<env>.sh).
+#
+# Contract: confirm the chart-owned migrate-job finished, then load reference data. Fail closed
+# (exit non-zero) if any step cannot be proven -- a half-loaded env must not report ready.
+set -euo pipefail
+echo "[dataload-hook] env=${RECON_ENV} mode=${RECON_MODE}"
+
+# Namespace + migrate-job name for this env. seqtoid-web deploys to namespace seqtoid-<env>;
+# confirm the actual migrate-job name from the chart (deploy/charts/seqtoid-web/templates/migrate-job.yaml)
+# before relying on this.
+NS="seqtoid-${RECON_ENV}"
+MIGRATE_JOB="${RECON_MIGRATE_JOB:-seqtoid-web-migrate}"
+
+# 1. Migrations are run by Argo as the chart migrate-job during bootstrap. Confirm it completed.
+echo "[dataload-hook] confirming migrate-job ${NS}/${MIGRATE_JOB} completed"
+kubectl -n "$NS" wait --for=condition=complete "job/${MIGRATE_JOB}" --timeout=600s \
+  || { echo "REAL FAILURE: migrate-job ${NS}/${MIGRATE_JOB} did not complete"; exit 1; }
+
+# 2. Load reference data (taxon lineage / NT / NR pointers). Fill in the sanctioned mechanism --
+# a one-shot k8s Job or `kubectl exec` running the reference_data rake task. Left unimplemented on
+# purpose so a copy of this template cannot silently no-op: an env with the hook present but this
+# step blank must fail closed.
+echo "REAL FAILURE: reference-data load not implemented in this hook copy -- wire it before use."
+exit 1

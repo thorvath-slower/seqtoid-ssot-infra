@@ -1,0 +1,98 @@
+name: tf-apply
+
+# Selective, per-env terraform plan/apply from CI. Exists so stacks that cannot apply on an arm64 dev
+# machine (the swipe module transitively pins the template provider, no darwin_arm64 build -- the "Rosetta
+# wall") can be applied on GitHub's linux/amd64 runners. Auth is OIDC (no static keys); the role
+# (<name_prefix>-<env>-gha-tf-apply, foundation/tf_apply_role.tf) trusts ONLY this repo running against the
+# reviewer-gated GitHub Environment `tf-apply-<env>`, so an apply cannot start until a human approves it.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target env (must be wired + enabled in envs.conf)"
+        type: choice
+        options: [staging, sandbox, exp-sandbox, prod-preview, dev, prod]
+        required: true
+      stack:
+        description: "Stack path under infra/ (e.g. state-foundation/workflows)"
+        type: string
+        default: state-foundation/workflows
+        required: true
+      mode:
+        description: "plan (read-only) or apply"
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+
+permissions:
+  id-token: write # request the GitHub OIDC token
+  contents: read
+
+concurrency:
+  # One in-flight run per env+stack; do NOT cancel an apply mid-flight.
+  group: tf-apply-${{ inputs.environment }}-${{ inputs.stack }}
+  cancel-in-progress: false
+
+jobs:
+  tf-apply:
+    runs-on: ubuntu-latest
+    # Reviewer-gated per-env environment. The OIDC token's sub carries `environment:tf-apply-<env>`, which
+    # the role trust requires -- so BOTH plan and apply wait for this environment's required reviewers.
+    environment: tf-apply-${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The swipe terraform module (github.com/IT-Academic-Research-Services/swipe) is a PUBLIC repo, so
+      # `terraform init` clones it anonymously -- no token/git-config needed. If a PRIVATE module is ever
+      # added, restore a git-config step that rewrites github.com auth with a read-only token secret.
+
+      - name: Resolve env config (SSOT -- envs.conf via policy.sh)
+        run: env-reconstitute/lib/ci-env.sh "${{ inputs.environment }}" >> "$GITHUB_ENV"
+
+      - name: Compute role ARN, stack dir, backend path, TF version
+        run: |
+          echo "TF_APPLY_ROLE_ARN=arn:aws:iam::${CI_AWS_ACCOUNT}:role/${RECON_NAME_PREFIX}-${RECON_ENV}-gha-tf-apply" >> "$GITHUB_ENV"
+          echo "STACK_DIR=infra/${{ inputs.stack }}" >> "$GITHUB_ENV"
+          echo "BACKEND_PATH=${GITHUB_WORKSPACE}/infra/state-foundation/${CI_BACKEND_HCL}" >> "$GITHUB_ENV"
+          echo "TF_VERSION=$(cat .terraform-version)" >> "$GITHUB_ENV"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.TF_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.CI_REGION }}
+
+      - name: Verify assumed account matches the target env (fail-closed)
+        run: |
+          got="$(aws sts get-caller-identity --query Account --output text)"
+          if [ "$got" != "$CI_AWS_ACCOUNT" ]; then
+            echo "::error::assumed account $got != expected $CI_AWS_ACCOUNT for env $RECON_ENV"; exit 1
+          fi
+          echo "OK: operating in account $got (env $RECON_ENV, stack ${{ inputs.stack }}, mode ${{ inputs.mode }})"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform init + select workspace
+        working-directory: ${{ env.STACK_DIR }}
+        run: |
+          terraform init -input=false -reconfigure -backend-config="$BACKEND_PATH"
+          terraform workspace select "$RECON_ENV" 2>/dev/null || terraform workspace new "$RECON_ENV"
+          echo "workspace: $(terraform workspace show)"
+
+      - name: Terraform plan
+        if: ${{ inputs.mode == 'plan' }}
+        working-directory: ${{ env.STACK_DIR }}
+        run: |
+          . "${GITHUB_WORKSPACE}/env-reconstitute/lib/stack-vars.sh"
+          # shellcheck disable=SC2046  # intentional word-split of the -var flags
+          terraform plan -input=false $(stack_tf_vars "${{ inputs.stack }}")
+
+      - name: Terraform apply
+        if: ${{ inputs.mode == 'apply' }}
+        working-directory: ${{ env.STACK_DIR }}
+        run: |
+          . "${GITHUB_WORKSPACE}/env-reconstitute/lib/stack-vars.sh"
+          # shellcheck disable=SC2046  # intentional word-split of the -var flags
+          terraform apply -input=false -auto-approve $(stack_tf_vars "${{ inputs.stack }}")
