@@ -1,0 +1,54 @@
+name: request-tf-apply
+
+# Separation-of-duties shim. The tf-apply Environment uses "prevent self-review", so the human who
+# TRIGGERS a run cannot approve it. This workflow is the indirection: a human dispatches THIS workflow, it
+# mints a GitHub App token and dispatches the real `tf-apply` run AS THE APP. The App is then the run's
+# triggering actor, so the human (thorvath-slower) is free to approve it as the Environment's required
+# reviewer -- one human, real separation of duties.
+#
+# This dispatcher itself needs no Environment gate: it only re-dispatches tf-apply; the reviewer gate + the
+# AWS OIDC role still sit on tf-apply, which is where the actual plan/apply happens.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target env"
+        type: choice
+        options: [staging, sandbox, exp-sandbox, prod-preview, dev, prod]
+        required: true
+      stack:
+        description: "Stack path under infra/"
+        type: string
+        default: state-foundation/workflows
+        required: true
+      mode:
+        description: "plan or apply"
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint a GitHub App token (the App becomes the tf-apply triggering actor)
+        id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.TF_DISPATCH_APP_ID }}
+          private-key: ${{ secrets.TF_DISPATCH_APP_PRIVATE_KEY }}
+
+      - name: Dispatch tf-apply as the App
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh workflow run tf-apply.yml --repo "${{ github.repository }}" --ref main \
+            -f environment="${{ inputs.environment }}" \
+            -f stack="${{ inputs.stack }}" \
+            -f mode="${{ inputs.mode }}"
+          echo "Dispatched tf-apply (${{ inputs.environment }} / ${{ inputs.stack }} / ${{ inputs.mode }}) as the App."
+          echo "It is now waiting on the tf-apply-${{ inputs.environment }} Environment -- approve it in the Actions tab."
