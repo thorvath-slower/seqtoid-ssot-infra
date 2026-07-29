@@ -43,11 +43,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Fetch the private swipe module (a different repo than this one; the default GITHUB_TOKEN cannot read
-      # it). TF_MODULES_TOKEN is a read-only PAT/App token with access to the swipe repo.
-      - name: Configure git for private terraform modules
-        run: |
-          git config --global url."https://x-access-token:${{ secrets.TF_MODULES_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      # The swipe terraform module (github.com/IT-Academic-Research-Services/swipe) is a PUBLIC repo, so
+      # `terraform init` clones it anonymously -- no token/git-config needed. If a PRIVATE module is ever
+      # added, restore a git-config step that rewrites github.com auth with a read-only token secret.
 
       - name: Resolve env config (SSOT -- envs.conf via policy.sh)
         run: env-reconstitute/lib/ci-env.sh "${{ inputs.environment }}" >> "$GITHUB_ENV"
