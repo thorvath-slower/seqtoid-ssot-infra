@@ -97,6 +97,10 @@ put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
 # grants the IRSA role sqs on it). name_prefix scopes the name per env so it never collides with a live
 # legacy idseq-swipe-<env> queue. Name-based ARN so it is stable across re-spins.
 put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
+# CLI_UPLOAD_ROLE_ARN: the web IRSA assumes this to mint scoped upload creds for the browser/CLI local
+# upload. The cloned legacy value (idseq-upload-<env>) trusts the legacy web role, not this env's IRSA ->
+# sts:AssumeRole AccessDenied -> uploads fail. Repoint to this env's own upload role (app stack).
+put CLI_UPLOAD_ROLE_ARN String "arn:aws:iam::${ACCOUNT}:role/${PFX}-upload-${ENV}"
 # Legacy CDN asset host: CZID_CLOUDFRONT_ENDPOINT (+ its CLOUDFRONT_ENDPOINT alias) makes sandbox.rb's
 # `config.asset_host = ENV["CZID_CLOUDFRONT_ENDPOINT"]` emit asset URLs at the legacy CDN -> 404 -> BLANK
 # PAGE. This env has no CDN of its own; an ABSENT key -> asset_host = nil -> same-origin assets. DELETE

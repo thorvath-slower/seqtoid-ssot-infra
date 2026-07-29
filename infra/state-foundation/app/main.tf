@@ -240,6 +240,15 @@ data "aws_iam_policy_document" "perms" {
     actions   = ["ses:SendEmail", "ses:SendRawEmail"]
     resources = ["*"]
   }
+  # Local/CLI sample upload: samples_helper#get_upload_credentials has THIS role assume the env's own
+  # upload role (CLI_UPLOAD_ROLE_ARN) to mint scoped, time-limited S3 upload creds for the browser. Without
+  # this the upload-credentials endpoint 500s ("not authorized to perform sts:AssumeRole") -> uploads fail.
+  statement {
+    sid       = "AssumeUploadRole"
+    effect    = "Allow"
+    actions   = ["sts:AssumeRole"]
+    resources = [aws_iam_role.upload.arn]
+  }
 }
 
 resource "aws_iam_role" "app" {
@@ -252,6 +261,55 @@ resource "aws_iam_role_policy" "app" {
   name   = "app"
   role   = aws_iam_role.app.id
   policy = data.aws_iam_policy_document.perms.json
+}
+
+# =============================================================================
+# Upload role -- the env's OWN scoped role for browser/CLI local sample uploads. The web IRSA role assumes
+# it (with a further per-file inline policy, see samples_helper#get_upload_credentials) to hand the browser
+# short-lived S3 creds. Isolated per env (${name_prefix}-upload-${env}) so it never collides with / depends
+# on a live legacy idseq-upload-<env> (the chamber-seed hook points CLI_UPLOAD_ROLE_ARN here).
+# =============================================================================
+data "aws_iam_policy_document" "upload_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    effect  = "Allow"
+    principals {
+      type        = "AWS"
+      identifiers = [aws_iam_role.app.arn]
+    }
+  }
+}
+
+resource "aws_iam_role" "upload" {
+  name                 = "${var.name_prefix}-upload-${var.environment}" # seqtoid-upload-staging
+  assume_role_policy   = data.aws_iam_policy_document.upload_assume.json
+  max_session_duration = 3600
+  tags                 = local.tags
+}
+
+data "aws_iam_policy_document" "upload_perms" {
+  # The actions the browser session needs, matched to get_upload_credentials' inline policy so the assumed
+  # session (role policy INTERSECT the passed inline policy) actually grants them. The inline policy narrows
+  # the resource to the specific input-file keys; this role allows the whole samples bucket.
+  statement {
+    sid       = "SampleUploadObjects"
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:CreateMultipartUpload", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+    resources = ["${aws_s3_bucket.samples.arn}/*"]
+  }
+  # SSE-KMS: the samples bucket is encrypted with the foundation app key; a PUT needs GenerateDataKey.
+  statement {
+    sid       = "SampleUploadKms"
+    effect    = "Allow"
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+    resources = [data.aws_kms_key.app.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "upload" {
+  name   = "upload"
+  role   = aws_iam_role.upload.id
+  policy = data.aws_iam_policy_document.upload_perms.json
 }
 
 # =============================================================================

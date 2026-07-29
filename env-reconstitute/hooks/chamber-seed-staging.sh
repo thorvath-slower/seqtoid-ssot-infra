@@ -91,6 +91,11 @@ put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
 # name_prefix scopes the name (seqtoid-swipe-staging) so it never collides with Jay's LIVE legacy
 # idseq-swipe-staging-web-sfn-notifications-queue in this same account. Matches app/main.tf.
 put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
+# CLI_UPLOAD_ROLE_ARN: the web IRSA assumes this role to mint scoped upload creds for the browser/CLI local
+# upload (samples_helper#get_upload_credentials). The cloned legacy value is idseq-upload-<env> (Jay's role,
+# which trusts idseq-web-<env>, not our seqtoid-web-<env>) -> sts:AssumeRole AccessDenied -> uploads fail.
+# Repoint to THIS env's own upload role (app stack aws_iam_role.upload = name_prefix-upload-<env>).
+put CLI_UPLOAD_ROLE_ARN String "arn:aws:iam::${ACCOUNT}:role/${PFX}-upload-${ENV}"
 # Host-derived keys the clone dragged in from the legacy staging.seqtoid.org config:
 # CZID_CLOUDFRONT_ENDPOINT (+ its CLOUDFRONT_ENDPOINT alias) is the LEGACY CDN asset host
 # (assets.staging.seqtoid.org). staging.rb sets `config.asset_host = ENV["CZID_CLOUDFRONT_ENDPOINT"]`, so a
