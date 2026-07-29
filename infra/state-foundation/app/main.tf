@@ -107,6 +107,15 @@ resource "aws_s3_bucket_versioning" "samples" {
   }
 }
 
+# S3 Transfer Acceleration: the browser local-upload path PUTs to the s3-accelerate endpoint
+# (<bucket>.s3-accelerate.amazonaws.com), matching dev. If acceleration is not enabled on the bucket, that
+# endpoint returns errors with NO CORS headers, so the browser reports a CORS preflight failure and every
+# upload fails net::ERR_FAILED. dev's samples bucket has this Enabled.
+resource "aws_s3_bucket_accelerate_configuration" "samples" {
+  bucket = aws_s3_bucket.samples.id
+  status = "Enabled"
+}
+
 # Browser-based direct-to-S3 uploads (the sample upload path). Permissive for the rehearsal; the
 # real allowed origins are the app's own hosts -- tighten to var.ingress host when it is final.
 resource "aws_s3_bucket_cors_configuration" "samples" {
