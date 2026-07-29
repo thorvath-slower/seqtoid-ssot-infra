@@ -189,15 +189,21 @@ resource "aws_iam_role_policy" "swipe_lambda_kms" {
 # =============================================================================
 module "swipe" {
   # The SWIPE fork, pinned to the in-house release IT-ARS/swipe by COMMIT SHA (checkov CKV_TF_1 +
-  # the fork-pin-by-SHA doctrine require an immutable hash, not a moving tag). This SHA is tag
-  # v1.4.9-ucsf.6, which adds the env-prefixed EventBridge rules (#12) so a multi-env / reconstitute
-  # teardown no longer collides on the shared report_metrics rule name. A git ref (not a sibling
-  # checkout) makes `terraform init` self-contained -- reconstitute and CI both resolve it without a
-  # local swipe clone. Bump both the SHA and the tag note together when a new tag is cut.
-  source = "github.com/IT-Academic-Research-Services/swipe?ref=ece1b062fcf08bded86cd938ecfcea1925c2331c"
+  # the fork-pin-by-SHA doctrine require an immutable hash, not a moving tag). Base is tag v1.4.9-ucsf.5
+  # (env-prefixed EventBridge rules so a multi-env teardown no longer collides on report_metrics); this
+  # SHA adds ecr_repository_name so a swipe deployment sharing an account with a live legacy one does not
+  # collide on the account-global 'swipe' ECR repo. A git ref (not a sibling checkout) makes
+  # `terraform init` self-contained. Bump both the SHA and this note together when a new tag is cut.
+  source = "github.com/IT-Academic-Research-Services/swipe?ref=3cc6a66f66ec51453281eb41536579c304a09409"
 
   app_name = local.app_name
   tags     = local.tags
+
+  # Isolated engine-image ECR repo (default is the account-global 'swipe'). This env shares the staging
+  # account with Jay's live czid-staging, which already owns 'swipe' -> give ours its own repo so we
+  # neither collide on creation nor co-own a force_delete=true repo across two states. Our v1.4.9-ucsf.5
+  # engine image is published to this repo (see the build step / RELEASE notes).
+  ecr_repository_name = local.app_name
 
   # DEPLOYMENT_ENVIRONMENT drives the non-host-alignment fan-out: idseq_utils/_run_chunk reads it to
   # build the aligner chunk-job queue names (idseq-<DE>-{diamond,minimap2}-{SPOT,EC2}-normal, created in

@@ -75,6 +75,10 @@ data "aws_iam_policy_document" "gha_tf_apply_scoped" {
       "s3:PutBucketPublicAccessBlock", "s3:PutBucketVersioning", "s3:PutBucketPolicy",
       "s3:PutLifecycleConfiguration", "s3:ListBucket",
       "s3:GetObject", "s3:PutObject", "s3:DeleteObject",
+      # aws_s3_bucket refreshes every bucket sub-resource on read (acl, cors, logging, versioning, ...);
+      # GetBucket* + the non-prefixed getters cover them so a plan/refresh does not 403 (e.g. GetBucketAcl).
+      "s3:GetBucket*", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration",
+      "s3:GetReplicationConfiguration", "s3:GetAccelerateConfiguration",
     ]
     resources = [
       "arn:${local.partition}:s3:::${local.name}-workflows",
@@ -173,6 +177,41 @@ data "aws_iam_policy_document" "gha_tf_apply_scoped" {
       "ec2:ModifyLaunchTemplate", "ec2:DeleteLaunchTemplateVersions", "ec2:CreateTags", "ec2:DeleteTags",
     ]
     resources = ["arn:${local.partition}:ec2:${var.region}:${local.account_id}:launch-template/*"]
+  }
+
+  # --- EC2 security group for the swipe batch hosts (SG doesn't exist at create time -> scope by region;
+  #     tag-on-create needs CreateTags on the new SG in the same statement) ---
+  statement {
+    sid    = "Ec2SecurityGroup"
+    effect = "Allow"
+    actions = [
+      "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup",
+      "ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress",
+      "ec2:RevokeSecurityGroupIngress", "ec2:RevokeSecurityGroupEgress",
+      "ec2:ModifySecurityGroupRules", "ec2:UpdateSecurityGroupRuleDescriptionsIngress",
+      "ec2:UpdateSecurityGroupRuleDescriptionsEgress", "ec2:CreateTags", "ec2:DeleteTags",
+    ]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:Region"
+      values   = [var.region]
+    }
+  }
+
+  # --- ECR: this env's OWN isolated swipe engine-image repo (idseq-swipe-<DE>), created + owned by the
+  #     workflows stack now that the module's ecr_repository_name is env-scoped (not the shared 'swipe'). ---
+  statement {
+    sid    = "EcrManageEngineRepo"
+    effect = "Allow"
+    actions = [
+      "ecr:CreateRepository", "ecr:DeleteRepository", "ecr:DescribeRepositories",
+      "ecr:PutLifecyclePolicy", "ecr:DeleteLifecyclePolicy", "ecr:GetLifecyclePolicy",
+      "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability",
+      "ecr:SetRepositoryPolicy", "ecr:GetRepositoryPolicy", "ecr:DeleteRepositoryPolicy",
+      "ecr:TagResource", "ecr:UntagResource", "ecr:ListTagsForResource",
+    ]
+    resources = ["arn:${local.partition}:ecr:${var.region}:${local.account_id}:repository/${local.swipe_prefix}*"]
   }
 
   # --- CloudWatch Logs: log groups for this env's swipe lambdas + batch ---
