@@ -5,6 +5,8 @@ set -euo pipefail
 . "${RECON_ROOT}/lib/tiers.sh"
 # Demo presentation layer (no-op unless RECON_DEMO=1) -- wraps the long terraform destroy with a heartbeat.
 . "${RECON_ROOT}/lib/demo.sh"
+# Per-stack terraform -var flags (SSOT, shared with the provision stage + CI tf-apply workflow).
+. "${RECON_ROOT}/lib/stack-vars.sh"
 echo "[teardown] env=${RECON_ENV} mode=${RECON_MODE} tier=${RECON_MODE_TIER:-full}"
 
 # Consumers depend on the foundation, so they come down first.
@@ -73,30 +75,9 @@ for stack in $STACKS_REVERSE; do
     terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
     # Destroy must be computed with the SAME vars as the apply, or terraform mis-plans -- e.g.
     # create_github_oidc_provider=false keeps the account-global OIDC a DATA source (never destroyed);
-    # a wrong name_prefix/vpc_cidr would target the wrong names. Mirrors provision's foundation block.
-    ARGS="-input=false -var=environment=${RECON_ENV}"
-    case "$stack" in
-      state-foundation/foundation)
-        ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
-        [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        ;;
-      state-foundation/data)
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        # Same var as the apply: data does not own OpenSearch (search does), so its destroy plan must not
-        # reference the domain. Mismatched vars mis-plan a destroy.
-        ARGS="${ARGS} -var=manage_opensearch=false"
-        ;;
-      state-foundation/search | state-foundation/addons | state-foundation/app)
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        ;;
-      state-foundation/workflows)
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        # Must match the apply: deployment_environment names the swipe app + aligner queues, so the destroy
-        # plan must reference the same names (a mismatched var mis-plans the destroy). Blank -> environment.
-        [ -n "${RECON_DEPLOYMENT_ENVIRONMENT:-}" ] && ARGS="${ARGS} -var=deployment_environment=${RECON_DEPLOYMENT_ENVIRONMENT}"
-        ;;
-    esac
+    # a wrong name_prefix/vpc_cidr/deployment_environment would target the wrong names. Same SSOT
+    # (lib/stack-vars.sh) the provision stage uses, so apply and destroy can never diverge.
+    ARGS="-input=false $(stack_tf_vars "$stack")"
     if [ "${RECON_MODE}" = "apply" ]; then
       # Heartbeat in demo mode (streams to a per-stack log + elapsed/resource-count); raw otherwise.
       run_with_heartbeat "destroy ${stack##*/}" "/tmp/recon_tf_destroy_${stack##*/}.log" \

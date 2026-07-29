@@ -6,6 +6,8 @@ set -euo pipefail
 . "${RECON_ROOT}/lib/tiers.sh"
 # Demo presentation layer (no-op unless RECON_DEMO=1) -- wraps the long terraform apply with a heartbeat.
 . "${RECON_ROOT}/lib/demo.sh"
+# Per-stack terraform -var flags (SSOT, shared with the CI tf-apply workflow).
+. "${RECON_ROOT}/lib/stack-vars.sh"
 echo "[provision] env=${RECON_ENV} single_nat=${RECON_SINGLE_NAT} mode=${RECON_MODE} tier=${RECON_MODE_TIER:-full}"
 
 # foundation (network / EKS / KMS / ECR / IAM), then data (Aurora + Redis), then app (the
@@ -40,37 +42,9 @@ for stack in $STACKS_FORWARD; do
       exit 1
     fi
     terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
-    # Pass each stack ONLY the vars it declares (terraform errors on an undeclared -var). environment
-    # is common; foundation owns single_nat/vpc_cidr/create_github_oidc; foundation+addons take name_prefix.
-    ARGS="-input=false -var=environment=${RECON_ENV}"
-    case "$stack" in
-      state-foundation/foundation)
-        ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
-        [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        ;;
-      state-foundation/data)
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        # The OpenSearch heatmap domain was split out to the `search` stack; data must NOT try to own it
-        # (else it would recreate a second domain of the same name). Reconstitute always pairs data+search.
-        ARGS="${ARGS} -var=manage_opensearch=false"
-        # Optimization lever #1 (data-with-data): restore Aurora FROM a data-carrying snapshot instead of
-        # creating an empty cluster + re-running the ~32m taxon-load import. When set, the data stack's
-        # db_snapshot_identifier makes RDS restore the cluster with its rows; the taxon-load PreSync hook
-        # then finds the rows present and skips gracefully (load_slice_if_needed), so it no longer blocks
-        # the web-pod deploy. Blank -> unchanged from-scratch behavior (empty cluster, migrate builds schema).
-        [ -n "${RECON_DB_SNAPSHOT:-}" ] && ARGS="${ARGS} -var=db_snapshot_identifier=${RECON_DB_SNAPSHOT}"
-        ;;
-      state-foundation/search | state-foundation/addons | state-foundation/app)
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        ;;
-      state-foundation/workflows)
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        # deployment_environment isolates the swipe app_name + aligner queues from a live legacy
-        # idseq-swipe-<env> sharing the account (blank -> the stack falls back to environment).
-        [ -n "${RECON_DEPLOYMENT_ENVIRONMENT:-}" ] && ARGS="${ARGS} -var=deployment_environment=${RECON_DEPLOYMENT_ENVIRONMENT}"
-        ;;
-    esac
+    # Pass each stack ONLY the vars it declares (terraform errors on an undeclared -var). The per-stack
+    # -var set is SSOT in lib/stack-vars.sh so this stage and the CI tf-apply workflow never drift.
+    ARGS="-input=false $(stack_tf_vars "$stack")"
     if [ "${RECON_MODE}" = "apply" ]; then
       if [ "${RECON_APPLY_VIA_CI:-0}" = "1" ]; then
         echo "[provision] dispatching apply for ${stack} to CI (Rosetta wall)"

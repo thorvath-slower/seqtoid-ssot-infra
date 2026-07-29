@@ -95,6 +95,40 @@ variable "github_deploy_ref" {
   default     = "refs/heads/main"
 }
 
+# The pipeline's deployment_environment (see workflows stack). Foundation needs it ONLY to scope the
+# tf-apply role's IAM permissions to this env's isolated swipe roles (idseq-swipe-<deployment_environment>-*)
+# rather than the broader idseq-swipe-* which, in a shared account, would overlap a live legacy env's roles.
+# Blank -> environment (unchanged for envs that do not isolate).
+variable "deployment_environment" {
+  type    = string
+  default = ""
+}
+
+# --- GitHub Actions terraform-apply role (see tf_apply_role.tf) ----------------
+variable "create_tf_apply_role" {
+  description = "Create the GitHub Actions OIDC terraform-apply role for this env (tf_apply_role.tf)."
+  type        = bool
+  default     = true
+}
+
+variable "tf_apply_org" {
+  description = "GitHub org that owns the ssot-infra repo the tf-apply workflow runs in (OIDC trust)."
+  type        = string
+  default     = "IT-Academic-Research-Services"
+}
+
+variable "tf_apply_repo" {
+  description = "Repo the tf-apply workflow runs in; the OIDC sub is repo:<org>/<repo>:environment:tf-apply-<env>."
+  type        = string
+  default     = "seqtoid-ssot-infra"
+}
+
+variable "tf_apply_managed_policy_arns" {
+  description = "Policy ARNs to attach to the tf-apply role. FAIL-CLOSED default [] = inert until a reviewed policy is set."
+  type        = list(string)
+  default     = []
+}
+
 # --- Registries ---------------------------------------------------------------
 variable "ecr_repositories" {
   type = list(string)
