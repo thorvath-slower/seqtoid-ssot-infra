@@ -108,11 +108,15 @@ put CLI_UPLOAD_ROLE_ARN String "arn:aws:iam::${ACCOUNT}:role/${PFX}-upload-${ENV
 del() { aws ssm delete-parameter --name "${DST}/$1" --region "$REGION" >/dev/null 2>&1 || true; }
 del CZID_CLOUDFRONT_ENDPOINT
 del CLOUDFRONT_ENDPOINT
-# GraphQL federation + CLI-token audience were cloned pointing at the legacy host. Repoint to THIS env's
-# own host. (Web login uses AUTH0_LOGIN_AUDIENCE, decoupled from AUTH0_CLI_AUDIENCE; AUTH0_DOMAIN is left
-# as the cloned shared Auth0 tenant -- this env has no tenant of its own.)
+# GraphQL federation URL was cloned pointing at the legacy host; repoint to THIS env's own host.
 put GRAPHQL_FEDERATION_SERVICE_URL String "https://${DOMAIN}/graphqlfed"
-put AUTH0_CLI_AUDIENCE             String "https://${DOMAIN}"
+# AUTH0_CLI_AUDIENCE is the `aud` the server's JsonWebToken.verify_cli requires on the CLI's bearer
+# token. The seqtoid CLI presents its Auth0 ID token, whose `aud` is the CLI app's client_id (an
+# id_token's aud is ALWAYS the client_id, never an API URL) and which carries the `email` claim the
+# server uses to find the user. So this MUST equal that client_id -- NOT the env host. The previous
+# https://${DOMAIN} value made verify_cli 401 every CLI command with "not authenticated" (CLI b1ad31d /
+# SMP-1486). Web login is separate (AUTH0_LOGIN_AUDIENCE); AUTH0_DOMAIN is the shared Auth0 tenant.
+put AUTH0_CLI_AUDIENCE             String "ZUgpnLfFY64pS1LdW9PR6bMZFwhATuec"  # seqtoid CLI Auth0 client_id
 # OpenSearch: repoint ES/heatmap off the stale legacy pointers when the domain exists.
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
   put ES_ADDRESS         String       "https://${ES_ENDPOINT}"

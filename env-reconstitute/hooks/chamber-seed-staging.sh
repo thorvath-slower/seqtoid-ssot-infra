@@ -105,12 +105,17 @@ put CLI_UPLOAD_ROLE_ARN String "arn:aws:iam::${ACCOUNT}:role/${PFX}-upload-${ENV
 del() { aws ssm delete-parameter --name "${DST}/$1" --region "$REGION" >/dev/null 2>&1 || true; }
 del CZID_CLOUDFRONT_ENDPOINT
 del CLOUDFRONT_ENDPOINT
-# GraphQL federation + CLI-token audience were cloned pointing at the LIVE legacy host
-# (staging.seqtoid.org = Jay's env). Repoint to THIS env's own host so they never reach the legacy env.
-# Web login is unaffected: it uses AUTH0_LOGIN_AUDIENCE, deliberately decoupled from AUTH0_CLI_AUDIENCE.
-# (AUTH0_DOMAIN is left as the cloned shared Auth0 tenant -- this env has no tenant of its own.)
+# GraphQL federation URL was cloned pointing at the LIVE legacy host (staging.seqtoid.org = Jay's env);
+# repoint to THIS env's own host so it never reaches the legacy env.
 put GRAPHQL_FEDERATION_SERVICE_URL String "https://${DOMAIN}/graphqlfed"
-put AUTH0_CLI_AUDIENCE             String "https://${DOMAIN}"
+# AUTH0_CLI_AUDIENCE is the `aud` the server's JsonWebToken.verify_cli requires on the CLI's bearer
+# token. The seqtoid CLI authenticates by presenting its Auth0 ID token, whose `aud` is the CLI app's
+# client_id (an id_token's aud is ALWAYS the client_id, never an API URL) and which also carries the
+# `email` claim the server uses to find the user. So this MUST equal that client_id -- NOT the env host.
+# The cloned value and the previous https://${DOMAIN} repoint made verify_cli 401 every CLI command with
+# "not authenticated" (CLI b1ad31d / SMP-1486). Web login is separate (AUTH0_LOGIN_AUDIENCE). AUTH0_DOMAIN
+# is left as the cloned shared Auth0 tenant, so this is that shared tenant's seqtoid-CLI app client_id.
+put AUTH0_CLI_AUDIENCE             String "ZUgpnLfFY64pS1LdW9PR6bMZFwhATuec"  # seqtoid CLI Auth0 client_id
 # SWIPE_APP_NAME: the pipeline namespace db:seed uses to build the SFN state-machine ARNs the app
 # dispatches to. MUST equal the workflows stack's app_name = idseq-swipe-<deployment_environment>. Jay's
 # LIVE idseq-swipe-staging-* is in this account, so staging uses a unique deployment_environment
