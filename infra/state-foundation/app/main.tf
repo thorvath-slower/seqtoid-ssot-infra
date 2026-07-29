@@ -119,10 +119,11 @@ resource "aws_s3_bucket_cors_configuration" "samples" {
 
 # --- SFN notifications queue --------------------------------------------------
 # shoryuken (in the web release) consumes pipeline SFN state-change events from here. The name matches
-# what chamber-seed writes to SFN_NOTIFICATIONS_QUEUE_ARN (idseq-swipe-<env>-web-sfn-notifications-queue)
+# what chamber-seed writes to SFN_NOTIFICATIONS_QUEUE_ARN (<name_prefix>-swipe-<env>-web-sfn-notifications-queue)
+# name_prefix scopes it per env (seqtoid-swipe-staging), so it never collides with a live legacy idseq-swipe-<env>.
 # and the swipe pipeline / EventBridge send to. Kept in the app tier next to the IRSA role that reads it.
 resource "aws_sqs_queue" "sfn_notifications" {
-  name                       = "idseq-swipe-${var.environment}-web-sfn-notifications-queue"
+  name                       = "${var.name_prefix}-swipe-${var.environment}-web-sfn-notifications-queue"
   message_retention_seconds  = 345600 # 4 days
   visibility_timeout_seconds = 300
   sqs_managed_sse_enabled    = true # SSE-SQS (AWS-managed) encryption at rest (CKV_AWS_27)

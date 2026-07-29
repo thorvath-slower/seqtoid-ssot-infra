@@ -93,9 +93,10 @@ put S3_DATABASE_BUCKET  String      "${RECON_REFERENCE_BUCKET:-seqtoid-public-re
 put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
 # SFN notifications SQS: the cloned legacy value points at idseq-swipe-dev-web-sfn-notifications-queue,
 # which this env's IRSA role can't read -> shoryuken CrashLoopBackOff on boot (validate_queues). Repoint to
-# THIS env's own queue (idseq-swipe-<env>-web-sfn-notifications-queue; created by the workflows stack, and
-# the IRSA role granted sqs on it in the app stack). Name-based ARN so it is stable across re-spins.
-put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT_ID:-941377154785}:idseq-swipe-${RECON_ENV:-sandbox}-web-sfn-notifications-queue"
+# THIS env's own queue (${PFX}-swipe-<env>-web-sfn-notifications-queue; created by the app stack, which also
+# grants the IRSA role sqs on it). name_prefix scopes the name per env so it never collides with a live
+# legacy idseq-swipe-<env> queue. Name-based ARN so it is stable across re-spins.
+put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
 # OpenSearch: repoint ES/heatmap off the stale legacy pointers when the domain exists.
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
   put ES_ADDRESS         String       "https://${ES_ENDPOINT}"

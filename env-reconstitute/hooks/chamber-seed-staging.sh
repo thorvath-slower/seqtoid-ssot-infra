@@ -88,7 +88,9 @@ put S3_DATABASE_BUCKET  String      "${RECON_REFERENCE_BUCKET:-seqtoid-public-re
 put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
 # SFN notifications SQS: repoint off the cloned legacy value to THIS env's own queue, in THIS account
 # (the cloned value points at a dev/legacy queue this IRSA can't read -> shoryuken CrashLoop on boot).
-put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:idseq-swipe-${ENV}-web-sfn-notifications-queue"
+# name_prefix scopes the name (seqtoid-swipe-staging) so it never collides with Jay's LIVE legacy
+# idseq-swipe-staging-web-sfn-notifications-queue in this same account. Matches app/main.tf.
+put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
 # FRESH SECRET_KEY_BASE: do NOT ride the LIVE czid-staging session secret into the new env.
 put SECRET_KEY_BASE    SecureString "$(openssl rand -hex 64)"
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
