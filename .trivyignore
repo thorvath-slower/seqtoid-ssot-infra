@@ -51,3 +51,9 @@ AWS-0041
 # deliberate (the S3 bucket refresh reads every sub-resource; enumerating them hit the IAM policy-size
 # limit), and the resource ARN is the actual blast-radius control. Accepted 2026-07-29 (tf_apply_policy.tf).
 AWS-0345
+
+# AWS-0132: the samples bucket (app/main.tf) deliberately uses the AWS-managed aws/s3 key, NOT a CMK. The
+# browser/CLI local upload assumes a scoped, s3-ONLY session (samples_helper#get_upload_credentials grants
+# no KMS), which cannot kms:GenerateDataKey on a CMK -> every upload 403s. dev's samples bucket uses the
+# managed key for exactly this reason. It is still SSE-KMS at rest. Accepted 2026-07-29 (app samples bucket).
+AWS-0132

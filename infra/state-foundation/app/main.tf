@@ -89,11 +89,14 @@ resource "aws_s3_bucket_public_access_block" "samples" {
 resource "aws_s3_bucket_server_side_encryption_configuration" "samples" {
   bucket = aws_s3_bucket.samples.id
   rule {
+    # AWS-managed aws/s3 key (NOT the foundation CMK) -- matches dev's samples bucket. The browser/CLI
+    # local upload assumes CLI_UPLOAD_ROLE_ARN with an s3-ONLY session policy (samples_helper#
+    # get_upload_credentials grants no KMS), so a customer-managed key would 403 on kms:GenerateDataKey and
+    # every upload fails. With the aws/s3 managed key, S3 handles the data-key transparently for any caller
+    # that has s3:PutObject, so the scoped upload session works. (Still SSE-KMS -> CKV_AWS_145 passes.)
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = data.aws_kms_key.app.arn
+      sse_algorithm = "aws:kms"
     }
-    bucket_key_enabled = true
   }
 }
 
