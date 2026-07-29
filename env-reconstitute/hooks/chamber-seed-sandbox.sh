@@ -97,6 +97,18 @@ put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
 # grants the IRSA role sqs on it). name_prefix scopes the name per env so it never collides with a live
 # legacy idseq-swipe-<env> queue. Name-based ARN so it is stable across re-spins.
 put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
+# Legacy CDN asset host: CZID_CLOUDFRONT_ENDPOINT (+ its CLOUDFRONT_ENDPOINT alias) makes sandbox.rb's
+# `config.asset_host = ENV["CZID_CLOUDFRONT_ENDPOINT"]` emit asset URLs at the legacy CDN -> 404 -> BLANK
+# PAGE. This env has no CDN of its own; an ABSENT key -> asset_host = nil -> same-origin assets. DELETE
+# both (mirrors seqtoid-web lib/tasks/sandbox.rake, which deletes the same two keys for this env).
+del() { aws ssm delete-parameter --name "${DST}/$1" --region "$REGION" >/dev/null 2>&1 || true; }
+del CZID_CLOUDFRONT_ENDPOINT
+del CLOUDFRONT_ENDPOINT
+# GraphQL federation + CLI-token audience were cloned pointing at the legacy host. Repoint to THIS env's
+# own host. (Web login uses AUTH0_LOGIN_AUDIENCE, decoupled from AUTH0_CLI_AUDIENCE; AUTH0_DOMAIN is left
+# as the cloned shared Auth0 tenant -- this env has no tenant of its own.)
+put GRAPHQL_FEDERATION_SERVICE_URL String "https://${DOMAIN}/graphqlfed"
+put AUTH0_CLI_AUDIENCE             String "https://${DOMAIN}"
 # OpenSearch: repoint ES/heatmap off the stale legacy pointers when the domain exists.
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
   put ES_ADDRESS         String       "https://${ES_ENDPOINT}"
@@ -104,5 +116,5 @@ if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
 fi
 
 echo "[chamber-seed] OK -- ${DST}/* seeded (cloned base + fresh infra pointers)."
-echo "[chamber-seed] NOTE: ES_ADDRESS/HEATMAP_ES_ADDRESS + SFN/graphql/workflows keys still point at"
-echo "[chamber-seed]       legacy (not built in this env yet) -- heatmap/pipeline features until then."
+echo "[chamber-seed] NOTE: ES_ADDRESS/HEATMAP_ES_ADDRESS + workflows keys still point at legacy"
+echo "[chamber-seed]       (not built in this env yet) -- heatmap/pipeline features until then."

@@ -91,6 +91,21 @@ put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
 # name_prefix scopes the name (seqtoid-swipe-staging) so it never collides with Jay's LIVE legacy
 # idseq-swipe-staging-web-sfn-notifications-queue in this same account. Matches app/main.tf.
 put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
+# Host-derived keys the clone dragged in from the legacy staging.seqtoid.org config:
+# CZID_CLOUDFRONT_ENDPOINT (+ its CLOUDFRONT_ENDPOINT alias) is the LEGACY CDN asset host
+# (assets.staging.seqtoid.org). staging.rb sets `config.asset_host = ENV["CZID_CLOUDFRONT_ENDPOINT"]`, so a
+# cloned value makes the app emit asset URLs at the legacy host -> 404 -> BLANK PAGE. This env has no CDN
+# of its own; an ABSENT key yields asset_host = nil -> assets served same-origin. DELETE both (mirrors
+# seqtoid-web lib/tasks/sandbox.rake, which deletes the same two keys for the sandbox env).
+del() { aws ssm delete-parameter --name "${DST}/$1" --region "$REGION" >/dev/null 2>&1 || true; }
+del CZID_CLOUDFRONT_ENDPOINT
+del CLOUDFRONT_ENDPOINT
+# GraphQL federation + CLI-token audience were cloned pointing at the LIVE legacy host
+# (staging.seqtoid.org = Jay's env). Repoint to THIS env's own host so they never reach the legacy env.
+# Web login is unaffected: it uses AUTH0_LOGIN_AUDIENCE, deliberately decoupled from AUTH0_CLI_AUDIENCE.
+# (AUTH0_DOMAIN is left as the cloned shared Auth0 tenant -- this env has no tenant of its own.)
+put GRAPHQL_FEDERATION_SERVICE_URL String "https://${DOMAIN}/graphqlfed"
+put AUTH0_CLI_AUDIENCE             String "https://${DOMAIN}"
 # FRESH SECRET_KEY_BASE: do NOT ride the LIVE czid-staging session secret into the new env.
 put SECRET_KEY_BASE    SecureString "$(openssl rand -hex 64)"
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
