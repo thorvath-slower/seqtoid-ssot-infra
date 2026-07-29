@@ -1,7 +1,7 @@
 name: terraform-ci
 
 # Thin caller: the foundation IaC correctness gate now comes from the SSOT reusable
-# (thorvath-slower/seqtoid-ci-workflows) pinned to @v1 — one definition, updated once, used everywhere.
+# (IT-Academic-Research-Services/seqtoid-ci-workflows) pinned to @v1 — one definition, updated once, used everywhere.
 # Terraform version is read from this repo's .terraform-version (SSOT-by-file, via terraform_version_file).
 on:
   push:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   terraform-ci:
-    uses: thorvath-slower/seqtoid-ci-workflows/.github/workflows/terraform-ci.yml@v1
+    uses: IT-Academic-Research-Services/seqtoid-ci-workflows/.github/workflows/terraform-ci.yml@v1
     with:
       fmt_path: infra/
       stacks: |
