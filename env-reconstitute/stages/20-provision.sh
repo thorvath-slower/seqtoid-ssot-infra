@@ -32,6 +32,17 @@ for stack in $STACKS_FORWARD; do
   [ -d "$dir" ] || { echo "[provision] ${stack}: no such stack dir -- skipping"; continue; }
   echo "[provision] ${stack}"
   ( cd "$dir"
+    # Rosetta-wall stack (only when RECON_APPLY_VIA_CI=1): it cannot even `terraform init` locally on
+    # arm64, so route the WHOLE operation to the CI channel and do NO local terraform. Same channel for
+    # plan and apply; the run is reviewer-gated (ci-apply.sh blocks until it finishes). Must come before
+    # the local init below -- that init is exactly what the Rosetta wall breaks.
+    if recon_stack_via_ci "$stack"; then
+      ci_mode="plan"; [ "${RECON_MODE}" = "apply" ] && ci_mode="apply"
+      echo "[provision] ${stack}: Rosetta-wall stack -> routing ${ci_mode} to CI (no local terraform)"
+      "${RECON_ROOT}/lib/ci-apply.sh" "${stack}" "${RECON_ENV}" "${ci_mode}" \
+        || { echo "REAL FAILURE: CI ${ci_mode} ${stack}"; exit 1; }
+      exit 0
+    fi
     # Array, not a flat string: RECON_BACKEND_HCL is an absolute path that can contain a space
     # (e.g. ".../CSID - Refactor/..."), and an unquoted `$INIT_ARGS` would word-split it.
     INIT_ARGS=(-input=false -reconfigure)
@@ -46,15 +57,10 @@ for stack in $STACKS_FORWARD; do
     # -var set is SSOT in lib/stack-vars.sh so this stage and the CI tf-apply workflow never drift.
     ARGS="-input=false $(stack_tf_vars "$stack")"
     if [ "${RECON_MODE}" = "apply" ]; then
-      if [ "${RECON_APPLY_VIA_CI:-0}" = "1" ]; then
-        echo "[provision] dispatching apply for ${stack} to CI (Rosetta wall)"
-        "${RECON_ROOT}/lib/ci-apply.sh" "${stack}" "${RECON_ENV}" || { echo "REAL FAILURE: CI apply ${stack}"; exit 1; }
-      else
-        # In demo mode this streams to a per-stack log and prints an elapsed + resource-count heartbeat;
-        # otherwise it runs the apply raw (identical to before). $ARGS is intentionally word-split.
-        run_with_heartbeat "apply ${stack##*/}" "/tmp/recon_tf_apply_${stack##*/}.log" \
-          -- terraform apply -auto-approve $ARGS || { echo "REAL FAILURE: apply ${stack}"; exit 1; }
-      fi
+      # In demo mode this streams to a per-stack log and prints an elapsed + resource-count heartbeat;
+      # otherwise it runs the apply raw (identical to before). $ARGS is intentionally word-split.
+      run_with_heartbeat "apply ${stack##*/}" "/tmp/recon_tf_apply_${stack##*/}.log" \
+        -- terraform apply -auto-approve $ARGS || { echo "REAL FAILURE: apply ${stack}"; exit 1; }
     else
       terraform plan $ARGS | tail -6 || { echo "REAL FAILURE: plan ${stack}"; exit 1; }
     fi

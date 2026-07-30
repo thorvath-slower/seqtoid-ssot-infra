@@ -64,6 +64,17 @@ for stack in $STACKS_REVERSE; do
     cleanup_lbc_orphans
   fi
   ( cd "$dir"
+    # Rosetta-wall stack (only when RECON_APPLY_VIA_CI=1): cannot `terraform init` locally on arm64, so
+    # route the whole operation to the CI channel and do NO local terraform. apply -> destroy; plan -> plan
+    # (the channel has no plan-destroy, so a CI teardown-plan is a normal plan that only confirms the stack
+    # is reachable -- the real destroy runs on apply). Must precede the local init the wall breaks.
+    if recon_stack_via_ci "$stack"; then
+      ci_mode="plan"; [ "${RECON_MODE}" = "apply" ] && ci_mode="destroy"
+      echo "[teardown] ${stack}: Rosetta-wall stack -> routing ${ci_mode} to CI (no local terraform)"
+      "${RECON_ROOT}/lib/ci-apply.sh" "${stack}" "${RECON_ENV}" "${ci_mode}" \
+        || { echo "REAL FAILURE: CI ${ci_mode} ${stack}"; exit 1; }
+      exit 0
+    fi
     # Array, not a flat string: the backend path may contain a space; unquoted word-splitting breaks init.
     INIT_ARGS=(-input=false -reconfigure)
     [ -n "${RECON_BACKEND_HCL:-}" ] && INIT_ARGS+=(-backend-config="${RECON_BACKEND_HCL}")
