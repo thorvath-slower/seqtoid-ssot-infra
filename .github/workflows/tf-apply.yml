@@ -19,9 +19,9 @@ on:
         default: state-foundation/workflows
         required: true
       mode:
-        description: "plan (read-only) or apply"
+        description: "plan (read-only), apply, or destroy"
         type: choice
-        options: [plan, apply]
+        options: [plan, apply, destroy]
         default: plan
         required: true
 
@@ -96,3 +96,16 @@ jobs:
           . "${GITHUB_WORKSPACE}/env-reconstitute/lib/stack-vars.sh"
           # shellcheck disable=SC2046  # intentional word-split of the -var flags
           terraform apply -input=false -auto-approve $(stack_tf_vars "${{ inputs.stack }}")
+
+      # Destroy is the Rosetta-wall counterpart to apply: the reconstitute teardown stage runs
+      # `terraform destroy` locally for every stack, but the workflows stack cannot init on arm64, so
+      # its teardown routes here. Same reviewer gate as apply (the tf-apply-<env> environment) and the
+      # SAME -var flags as apply/plan -- a destroy plan mis-computes if the vars differ (e.g.
+      # deployment_environment names the swipe app + aligner queues to remove).
+      - name: Terraform destroy
+        if: ${{ inputs.mode == 'destroy' }}
+        working-directory: ${{ env.STACK_DIR }}
+        run: |
+          . "${GITHUB_WORKSPACE}/env-reconstitute/lib/stack-vars.sh"
+          # shellcheck disable=SC2046  # intentional word-split of the -var flags
+          terraform destroy -input=false -auto-approve $(stack_tf_vars "${{ inputs.stack }}")
