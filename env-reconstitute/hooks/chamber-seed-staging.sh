@@ -130,5 +130,37 @@ if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
   put HEATMAP_ES_ADDRESS String       "https://${ES_ENDPOINT}"
 fi
 
+# --- 3. TEMPORARY: point web auth at another env's Auth0 tenant ---------------------------------------
+# env-staging has no Auth0 tenant of its own yet, and we want alpha testers to reuse their EXISTING dev
+# logins rather than register new accounts. So override the cloned (legacy staging tenant) AUTH0_* keys
+# with the SOURCE env's values (dev). The source Auth0 app's callback/logout/web-origin URLs for
+# env-staging.seqtoid.org were added once via the Management API and PERSIST across rebuilds (Auth0 state
+# is never torn down), so only the chamber values need re-seeding here. This supersedes the env-domain
+# AUTH0_CLI_AUDIENCE set above -- while pointed at the dev tenant, all AUTH0_* come from dev for
+# consistency. Pairs with hooks/seed-users-staging.sh (the matching local User rows must exist too).
+# Gated on RECON_AUTH0_SRC_ENV -- unset => keep the cloned tenant (the future own-tenant state), so this
+# block is inert for any env that does not opt in. Cross-account read via the source env's profile.
+AUTH0_SRC_ENV="${RECON_AUTH0_SRC_ENV:-}"
+if [ -n "$AUTH0_SRC_ENV" ]; then
+  AUTH0_SRC_PROFILE="${RECON_AUTH0_SRC_PROFILE:-idseq-${AUTH0_SRC_ENV}}"
+  AUTH0_SRC_PATH="/idseq-${AUTH0_SRC_ENV}-web"
+  echo "[chamber-seed] overriding AUTH0_* from ${AUTH0_SRC_PATH} (profile ${AUTH0_SRC_PROFILE}) -- testers reuse ${AUTH0_SRC_ENV} logins"
+  A0_LIST="$(aws ssm get-parameters-by-path --path "$AUTH0_SRC_PATH" --recursive --region "$REGION" \
+    --profile "$AUTH0_SRC_PROFILE" --query 'Parameters[].Name' --output text 2>/dev/null | tr '\t' '\n' | grep AUTH0 || true)"
+  [ -n "$A0_LIST" ] || { echo "REAL FAILURE: no AUTH0_* params under ${AUTH0_SRC_PATH} (profile ${AUTH0_SRC_PROFILE})"; exit 1; }
+  a0n=0
+  while IFS= read -r a0full; do
+    [ -n "$a0full" ] || continue
+    a0key="${a0full##*/}"
+    a0type="$(aws ssm get-parameter --name "$a0full" --region "$REGION" --profile "$AUTH0_SRC_PROFILE" --query 'Parameter.Type' --output text 2>/dev/null)"
+    a0val="$(aws ssm get-parameter --name "$a0full" --with-decryption --region "$REGION" --profile "$AUTH0_SRC_PROFILE" --query 'Parameter.Value' --output text 2>/dev/null)"
+    put "$a0key" "$a0type" "$a0val"
+    a0n=$((a0n + 1))
+  done <<EOF
+$A0_LIST
+EOF
+  echo "[chamber-seed] overrode ${a0n} AUTH0_* keys from ${AUTH0_SRC_ENV}"
+fi
+
 echo "[chamber-seed] OK -- ${DST}/* seeded (cloned base + fresh infra pointers + fresh SECRET_KEY_BASE)."
 echo "[chamber-seed] NOTE: ES/heatmap + graphql keys stay at legacy pointers until those are stood up."

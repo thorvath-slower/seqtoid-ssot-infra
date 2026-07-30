@@ -154,6 +154,29 @@ export RECON_DEPLOYMENT_ENVIRONMENT="${RECON_DEPLOYMENT_ENVIRONMENT:-$(policy "$
 # Whether the foundation creates the account-global GitHub OIDC provider (false = data-source the
 # existing one; needed where it already exists, e.g. sandbox's legacy account). Default true.
 export RECON_CREATE_GITHUB_OIDC="${RECON_CREATE_GITHUB_OIDC:-$(policy "$ENV" create_github_oidc true)}"
+# external-dns per-env DNS scoping (state-foundation/addons). Exported as TF_VAR_ rather than plumbed
+# through 20-provision's $ARGS so the LIST value (zone_id_filters) sidesteps that stage's intentional
+# unquoted word-split/glob expansion; stacks that do not declare these vars ignore the env vars, so this
+# is inert for every stack but addons. Each is guarded on a non-blank policy value, so envs that do not
+# configure external-dns (dev/sandbox/prod-preview) keep the addons stack's own defaults untouched.
+#   external_dns_domain            -> external-dns domainFilter (records it will manage).
+#   external_dns_zone_id           -> the single in-account hosted zone id; drives BOTH the runtime
+#     zone-id-filter AND the IRSA policy's route53 resource scope, so they can never drift. Scoping the
+#     IAM grant matters specifically in the same-account case: external-dns writes route53 with its OWN
+#     role (no assume-role hop), so that role MUST be allowed on the target zone -- the addons default
+#     scopes route53:ChangeResourceRecordSets to the PROD zone, which would AccessDeny the in-account one.
+#   external_dns_same_account=true -> force the assume-role EMPTY: the zone is in THIS account, so
+#     external-dns uses its local IRSA route53 grant directly instead of assuming the prod writer role
+#     (the addons default). Only exported when true, so it never overrides a cross-account env's default.
+_recon_edns_domain="$(policy "$ENV" external_dns_domain "")"
+_recon_edns_zone="$(policy "$ENV" external_dns_zone_id "")"
+_recon_edns_same_account="$(policy "$ENV" external_dns_same_account "")"
+[ -n "$_recon_edns_domain" ] && export TF_VAR_external_dns_domain="$_recon_edns_domain"
+if [ -n "$_recon_edns_zone" ]; then
+  export TF_VAR_external_dns_zone_id_filters="[\"${_recon_edns_zone}\"]"
+  export TF_VAR_external_dns_zone_arns="[\"arn:aws:route53:::hostedzone/${_recon_edns_zone}\"]"
+fi
+[ "$_recon_edns_same_account" = "true" ] && export TF_VAR_external_dns_assume_role_arn=""
 export RECON_INFRA_DIR="${RECON_INFRA_DIR:-$(cd "${RECON_ROOT}/.." && pwd)/infra}"
 # Workspace root: the common parent of the sibling repos (seqtoid-ssot-infra, cypherid-web-infra,
 # seqtoid-web, ...). Used to resolve workspace-relative wiring paths like the app-of-apps manifest.
@@ -174,6 +197,13 @@ export RECON_APPPROJECT_MANIFEST="${RECON_APPPROJECT_MANIFEST:-$(policy "$ENV" a
 export RECON_APP_NAMESPACE="${RECON_APP_NAMESPACE:-$(policy "$ENV" app_namespace "")}"
 export RECON_APP_SERVICE_ACCOUNT="${RECON_APP_SERVICE_ACCOUNT:-$(policy "$ENV" app_service_account "")}"
 export RECON_SMOKE_URL="${RECON_SMOKE_URL:-$(policy "$ENV" smoke_url "")}"
+# TEMPORARY cross-env seed sources (env-staging reuses dev's Auth0 tenant + user accounts until it gets
+# its own). Blank => the matching hook no-ops, so this is inert for any env that does not opt in:
+#   auth0_src_env    -> chamber-seed-<env>.sh overrides AUTH0_* from that env's chamber (dev tenant).
+#   seed_users_src_env -> seed-users-<env>.sh copies that env's User rows into this env's fresh DB.
+# The hooks read these from the environment; export them from the SSOT so the operator need not.
+export RECON_AUTH0_SRC_ENV="${RECON_AUTH0_SRC_ENV:-$(policy "$ENV" auth0_src_env "")}"
+export RECON_SEED_USERS_SRC_ENV="${RECON_SEED_USERS_SRC_ENV:-$(policy "$ENV" seed_users_src_env "")}"
 
 # Per-env terraform S3 backend config (each env's state in its OWN account -- no cross-account
 # state). Resolved to an ABSOLUTE path (from infra/state-foundation/) so the provision/teardown
