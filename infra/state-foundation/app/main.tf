@@ -245,7 +245,7 @@ data "aws_iam_policy_document" "perms" {
   statement {
     sid       = "StepFunctionsDispatch"
     effect    = "Allow"
-    actions   = ["states:StartExecution", "states:StopExecution", "states:DescribeExecution", "states:DescribeStateMachine", "states:ListExecutions"]
+    actions   = ["states:StartExecution", "states:StopExecution", "states:DescribeExecution", "states:GetExecutionHistory", "states:DescribeStateMachine", "states:ListExecutions"]
     resources = ["arn:${local.partition}:states:${var.region}:${local.account_id}:stateMachine:*", "arn:${local.partition}:states:${var.region}:${local.account_id}:execution:*:*"]
   }
   # Batch: the pipeline compute backend.
