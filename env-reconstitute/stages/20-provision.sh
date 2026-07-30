@@ -6,6 +6,8 @@ set -euo pipefail
 . "${RECON_ROOT}/lib/tiers.sh"
 # Demo presentation layer (no-op unless RECON_DEMO=1) -- wraps the long terraform apply with a heartbeat.
 . "${RECON_ROOT}/lib/demo.sh"
+# Per-stack terraform -var flags (SSOT, shared with the CI tf-apply workflow).
+. "${RECON_ROOT}/lib/stack-vars.sh"
 echo "[provision] env=${RECON_ENV} single_nat=${RECON_SINGLE_NAT} mode=${RECON_MODE} tier=${RECON_MODE_TIER:-full}"
 
 # foundation (network / EKS / KMS / ECR / IAM), then data (Aurora + Redis), then app (the
@@ -30,6 +32,17 @@ for stack in $STACKS_FORWARD; do
   [ -d "$dir" ] || { echo "[provision] ${stack}: no such stack dir -- skipping"; continue; }
   echo "[provision] ${stack}"
   ( cd "$dir"
+    # Rosetta-wall stack (only when RECON_APPLY_VIA_CI=1): it cannot even `terraform init` locally on
+    # arm64, so route the WHOLE operation to the CI channel and do NO local terraform. Same channel for
+    # plan and apply; the run is reviewer-gated (ci-apply.sh blocks until it finishes). Must come before
+    # the local init below -- that init is exactly what the Rosetta wall breaks.
+    if recon_stack_via_ci "$stack"; then
+      ci_mode="plan"; [ "${RECON_MODE}" = "apply" ] && ci_mode="apply"
+      echo "[provision] ${stack}: Rosetta-wall stack -> routing ${ci_mode} to CI (no local terraform)"
+      "${RECON_ROOT}/lib/ci-apply.sh" "${stack}" "${RECON_ENV}" "${ci_mode}" \
+        || { echo "REAL FAILURE: CI ${ci_mode} ${stack}"; exit 1; }
+      exit 0
+    fi
     # Array, not a flat string: RECON_BACKEND_HCL is an absolute path that can contain a space
     # (e.g. ".../CSID - Refactor/..."), and an unquoted `$INIT_ARGS` would word-split it.
     INIT_ARGS=(-input=false -reconfigure)
@@ -40,41 +53,14 @@ for stack in $STACKS_FORWARD; do
       exit 1
     fi
     terraform workspace select "${RECON_ENV}" 2>/dev/null || terraform workspace new "${RECON_ENV}" 2>/dev/null || true
-    # Pass each stack ONLY the vars it declares (terraform errors on an undeclared -var). environment
-    # is common; foundation owns single_nat/vpc_cidr/create_github_oidc; foundation+addons take name_prefix.
-    ARGS="-input=false -var=environment=${RECON_ENV}"
-    case "$stack" in
-      state-foundation/foundation)
-        ARGS="${ARGS} -var=single_nat_gateway=${RECON_SINGLE_NAT} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
-        [ -n "${RECON_VPC_CIDR:-}" ]    && ARGS="${ARGS} -var=vpc_cidr=${RECON_VPC_CIDR}"
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        ;;
-      state-foundation/data)
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        # The OpenSearch heatmap domain was split out to the `search` stack; data must NOT try to own it
-        # (else it would recreate a second domain of the same name). Reconstitute always pairs data+search.
-        ARGS="${ARGS} -var=manage_opensearch=false"
-        # Optimization lever #1 (data-with-data): restore Aurora FROM a data-carrying snapshot instead of
-        # creating an empty cluster + re-running the ~32m taxon-load import. When set, the data stack's
-        # db_snapshot_identifier makes RDS restore the cluster with its rows; the taxon-load PreSync hook
-        # then finds the rows present and skips gracefully (load_slice_if_needed), so it no longer blocks
-        # the web-pod deploy. Blank -> unchanged from-scratch behavior (empty cluster, migrate builds schema).
-        [ -n "${RECON_DB_SNAPSHOT:-}" ] && ARGS="${ARGS} -var=db_snapshot_identifier=${RECON_DB_SNAPSHOT}"
-        ;;
-      state-foundation/search | state-foundation/addons | state-foundation/app | state-foundation/workflows)
-        [ -n "${RECON_NAME_PREFIX:-}" ] && ARGS="${ARGS} -var=name_prefix=${RECON_NAME_PREFIX}"
-        ;;
-    esac
+    # Pass each stack ONLY the vars it declares (terraform errors on an undeclared -var). The per-stack
+    # -var set is SSOT in lib/stack-vars.sh so this stage and the CI tf-apply workflow never drift.
+    ARGS="-input=false $(stack_tf_vars "$stack")"
     if [ "${RECON_MODE}" = "apply" ]; then
-      if [ "${RECON_APPLY_VIA_CI:-0}" = "1" ]; then
-        echo "[provision] dispatching apply for ${stack} to CI (Rosetta wall)"
-        "${RECON_ROOT}/lib/ci-apply.sh" "${stack}" "${RECON_ENV}" || { echo "REAL FAILURE: CI apply ${stack}"; exit 1; }
-      else
-        # In demo mode this streams to a per-stack log and prints an elapsed + resource-count heartbeat;
-        # otherwise it runs the apply raw (identical to before). $ARGS is intentionally word-split.
-        run_with_heartbeat "apply ${stack##*/}" "/tmp/recon_tf_apply_${stack##*/}.log" \
-          -- terraform apply -auto-approve $ARGS || { echo "REAL FAILURE: apply ${stack}"; exit 1; }
-      fi
+      # In demo mode this streams to a per-stack log and prints an elapsed + resource-count heartbeat;
+      # otherwise it runs the apply raw (identical to before). $ARGS is intentionally word-split.
+      run_with_heartbeat "apply ${stack##*/}" "/tmp/recon_tf_apply_${stack##*/}.log" \
+        -- terraform apply -auto-approve $ARGS || { echo "REAL FAILURE: apply ${stack}"; exit 1; }
     else
       terraform plan $ARGS | tail -6 || { echo "REAL FAILURE: plan ${stack}"; exit 1; }
     fi

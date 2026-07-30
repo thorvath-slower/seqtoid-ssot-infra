@@ -21,8 +21,14 @@ data "aws_partition" "current" {}
 
 locals {
   name = "${var.name_prefix}-${var.environment}" # seqtoid-sandbox
-  # swipe asset namespace -- MUST match db:seed's hardcoded idseq-swipe-<env> (see variables.tf).
-  app_name   = coalesce(var.swipe_app_name, "idseq-swipe-${var.environment}")
+  # The pipeline's deployment-environment identity (see variables.tf). Blank -> environment (unchanged
+  # for dev/sandbox); a unique token (e.g. seqtoid-staging) isolates from a live legacy idseq-swipe-<env>
+  # in the same account. idseq_utils/_run_chunk hardcodes the aligner job def + queue names off this.
+  deployment_environment = var.deployment_environment != "" ? var.deployment_environment : var.environment
+  # swipe asset namespace. The idseq-swipe- prefix is REQUIRED (idseq_utils builds the aligner job def as
+  # f"idseq-swipe-{DEPLOYMENT_ENVIRONMENT}-main"); isolation is via deployment_environment, not a rename.
+  # Must match the app's Chamber SWIPE_APP_NAME so db:seed's SFN ARNs point at these state machines.
+  app_name   = coalesce(var.swipe_app_name, "idseq-swipe-${local.deployment_environment}")
   account_id = data.aws_caller_identity.current.account_id
   partition  = data.aws_partition.current.partition
   # The FOUNDATION this pipeline reads (VPC / private subnets / app KMS / samples bucket) may differ from
@@ -127,8 +133,8 @@ data "aws_iam_policy_document" "batch_job" {
     resources = [
       "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-definition/${local.app_name}-main",
       "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-definition/${local.app_name}-main:*",
-      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${var.environment}-diamond-*",
-      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${var.environment}-minimap2-*",
+      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${local.deployment_environment}-diamond-*",
+      "arn:${local.partition}:batch:${var.region}:${local.account_id}:job-queue/idseq-${local.deployment_environment}-minimap2-*",
     ]
   }
   statement {
@@ -183,22 +189,30 @@ resource "aws_iam_role_policy" "swipe_lambda_kms" {
 # =============================================================================
 module "swipe" {
   # The SWIPE fork, pinned to the in-house release IT-ARS/swipe by COMMIT SHA (checkov CKV_TF_1 +
-  # the fork-pin-by-SHA doctrine require an immutable hash, not a moving tag). This SHA is tag
-  # v1.4.9-ucsf.6, which adds the env-prefixed EventBridge rules (#12) so a multi-env / reconstitute
-  # teardown no longer collides on the shared report_metrics rule name. A git ref (not a sibling
-  # checkout) makes `terraform init` self-contained -- reconstitute and CI both resolve it without a
-  # local swipe clone. Bump both the SHA and the tag note together when a new tag is cut.
-  source = "github.com/IT-Academic-Research-Services/swipe?ref=ece1b062fcf08bded86cd938ecfcea1925c2331c"
+  # the fork-pin-by-SHA doctrine require an immutable hash, not a moving tag). Base is tag v1.4.9-ucsf.5
+  # (env-prefixed EventBridge rules so a multi-env teardown no longer collides on report_metrics); this
+  # SHA adds ecr_repository_name so a swipe deployment sharing an account with a live legacy one does not
+  # collide on the account-global 'swipe' ECR repo. A git ref (not a sibling checkout) makes
+  # `terraform init` self-contained. Bump both the SHA and this note together when a new tag is cut.
+  source = "github.com/IT-Academic-Research-Services/swipe?ref=3cc6a66f66ec51453281eb41536579c304a09409"
 
   app_name = local.app_name
   tags     = local.tags
 
+  # Isolated engine-image ECR repo (default is the account-global 'swipe'). This env shares the staging
+  # account with Jay's live czid-staging, which already owns 'swipe' -> give ours its own repo so we
+  # neither collide on creation nor co-own a force_delete=true repo across two states. Our v1.4.9-ucsf.5
+  # engine image is published to this repo (see the build step / RELEASE notes).
+  ecr_repository_name = local.app_name
+
   # DEPLOYMENT_ENVIRONMENT drives the non-host-alignment fan-out: idseq_utils/_run_chunk reads it to
-  # build the aligner chunk-job queue names (idseq-<env>-{diamond,minimap2}-{SPOT,EC2}-normal, created in
-  # alignment_fanout.tf). swipe sets it on the batch job definition AND appends it to WDL_PASSTHRU_ENVVARS
-  # so miniwdl forwards it into the RunAlignment task container. Without it the alignment stage KeyErrors.
+  # build the aligner chunk-job queue names (idseq-<DE>-{diamond,minimap2}-{SPOT,EC2}-normal, created in
+  # alignment_fanout.tf) AND the aligner job definition (f"idseq-swipe-{DE}-main" == this module's
+  # app_name-main). swipe sets it on the batch job definition AND appends it to WDL_PASSTHRU_ENVVARS so
+  # miniwdl forwards it into the RunAlignment task container. Without it the alignment stage KeyErrors.
+  # local.deployment_environment (not var.environment) so a unique token isolates the fan-out per env.
   extra_env_vars = {
-    DEPLOYMENT_ENVIRONMENT = var.environment
+    DEPLOYMENT_ENVIRONMENT = local.deployment_environment
     # Repoint the alignment fan-out's aligner-WDL fetch (idseq_utils) off the hardcoded upstream
     # idseq-workflows bucket (cross-account, 403) onto THIS env's own workflows bucket, where
     # upload-wdls.sh places diamond/minimap2 WDLs. Read by the patched batch_run_helpers.py.
@@ -226,6 +240,12 @@ module "swipe" {
     "arn:${local.partition}:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
   ]
   call_cache = true
+
+  # Required by the pinned swipe module (no default): strict-fullmatch regexes for intermediate files the
+  # sfn-io-helper deletes at the end of a Step Function run. Empty for this rehearsal env -- no extra
+  # cleanup, so all intermediates are retained (simpler + debuggable; a small storage cost). Set the real
+  # regex list here for prod-grade storage hygiene.
+  restricted_files = []
 
   # short-read-mngs (metagenomics) multi-stage machine. index-generation is OUT (separate workstream).
   sfn_template_files = {

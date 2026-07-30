@@ -89,11 +89,14 @@ resource "aws_s3_bucket_public_access_block" "samples" {
 resource "aws_s3_bucket_server_side_encryption_configuration" "samples" {
   bucket = aws_s3_bucket.samples.id
   rule {
+    # AWS-managed aws/s3 key (NOT the foundation CMK) -- matches dev's samples bucket. The browser/CLI
+    # local upload assumes CLI_UPLOAD_ROLE_ARN with an s3-ONLY session policy (samples_helper#
+    # get_upload_credentials grants no KMS), so a customer-managed key would 403 on kms:GenerateDataKey and
+    # every upload fails. With the aws/s3 managed key, S3 handles the data-key transparently for any caller
+    # that has s3:PutObject, so the scoped upload session works. (Still SSE-KMS -> CKV_AWS_145 passes.)
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = data.aws_kms_key.app.arn
+      sse_algorithm = "aws:kms"
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -102,6 +105,15 @@ resource "aws_s3_bucket_versioning" "samples" {
   versioning_configuration {
     status = "Enabled"
   }
+}
+
+# S3 Transfer Acceleration: the browser local-upload path PUTs to the s3-accelerate endpoint
+# (<bucket>.s3-accelerate.amazonaws.com), matching dev. If acceleration is not enabled on the bucket, that
+# endpoint returns errors with NO CORS headers, so the browser reports a CORS preflight failure and every
+# upload fails net::ERR_FAILED. dev's samples bucket has this Enabled.
+resource "aws_s3_bucket_accelerate_configuration" "samples" {
+  bucket = aws_s3_bucket.samples.id
+  status = "Enabled"
 }
 
 # Browser-based direct-to-S3 uploads (the sample upload path). Permissive for the rehearsal; the
@@ -119,10 +131,11 @@ resource "aws_s3_bucket_cors_configuration" "samples" {
 
 # --- SFN notifications queue --------------------------------------------------
 # shoryuken (in the web release) consumes pipeline SFN state-change events from here. The name matches
-# what chamber-seed writes to SFN_NOTIFICATIONS_QUEUE_ARN (idseq-swipe-<env>-web-sfn-notifications-queue)
+# what chamber-seed writes to SFN_NOTIFICATIONS_QUEUE_ARN (<name_prefix>-swipe-<env>-web-sfn-notifications-queue)
+# name_prefix scopes it per env (seqtoid-swipe-staging), so it never collides with a live legacy idseq-swipe-<env>.
 # and the swipe pipeline / EventBridge send to. Kept in the app tier next to the IRSA role that reads it.
 resource "aws_sqs_queue" "sfn_notifications" {
-  name                       = "idseq-swipe-${var.environment}-web-sfn-notifications-queue"
+  name                       = "${var.name_prefix}-swipe-${var.environment}-web-sfn-notifications-queue"
   message_retention_seconds  = 345600 # 4 days
   visibility_timeout_seconds = 300
   sqs_managed_sse_enabled    = true # SSE-SQS (AWS-managed) encryption at rest (CKV_AWS_27)
@@ -167,6 +180,16 @@ data "aws_iam_policy_document" "perms" {
     effect    = "Allow"
     actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
     resources = [data.aws_rds_cluster.aurora.master_user_secret[0].secret_arn]
+  }
+  # The JWT signing key (scripts/token_auth.py reads <ENVIRONMENT>/czid-services-private-key from Secrets
+  # Manager to mint/validate the app's identity tokens). Without this the token-auth path 500s
+  # (IdentityController::TokenCreationError) and the browser local-upload flow, which needs that token,
+  # fails. Name is fixed by ENVIRONMENT (= var.environment), so it resolves per env.
+  statement {
+    sid       = "ReadServicesPrivateKey"
+    effect    = "Allow"
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    resources = ["arn:${local.partition}:secretsmanager:${var.region}:${local.account_id}:secret:${var.environment}/czid-services-private-key-*"]
   }
   # Decrypt SecureString params + the S3 SSE key (both the shared foundation app key).
   statement {
@@ -222,7 +245,7 @@ data "aws_iam_policy_document" "perms" {
   statement {
     sid       = "StepFunctionsDispatch"
     effect    = "Allow"
-    actions   = ["states:StartExecution", "states:StopExecution", "states:DescribeExecution", "states:DescribeStateMachine", "states:ListExecutions"]
+    actions   = ["states:StartExecution", "states:StopExecution", "states:DescribeExecution", "states:GetExecutionHistory", "states:DescribeStateMachine", "states:ListExecutions"]
     resources = ["arn:${local.partition}:states:${var.region}:${local.account_id}:stateMachine:*", "arn:${local.partition}:states:${var.region}:${local.account_id}:execution:*:*"]
   }
   # Batch: the pipeline compute backend.
@@ -239,6 +262,15 @@ data "aws_iam_policy_document" "perms" {
     actions   = ["ses:SendEmail", "ses:SendRawEmail"]
     resources = ["*"]
   }
+  # Local/CLI sample upload: samples_helper#get_upload_credentials has THIS role assume the env's own
+  # upload role (CLI_UPLOAD_ROLE_ARN) to mint scoped, time-limited S3 upload creds for the browser. Without
+  # this the upload-credentials endpoint 500s ("not authorized to perform sts:AssumeRole") -> uploads fail.
+  statement {
+    sid       = "AssumeUploadRole"
+    effect    = "Allow"
+    actions   = ["sts:AssumeRole"]
+    resources = [aws_iam_role.upload.arn]
+  }
 }
 
 resource "aws_iam_role" "app" {
@@ -251,6 +283,55 @@ resource "aws_iam_role_policy" "app" {
   name   = "app"
   role   = aws_iam_role.app.id
   policy = data.aws_iam_policy_document.perms.json
+}
+
+# =============================================================================
+# Upload role -- the env's OWN scoped role for browser/CLI local sample uploads. The web IRSA role assumes
+# it (with a further per-file inline policy, see samples_helper#get_upload_credentials) to hand the browser
+# short-lived S3 creds. Isolated per env (${name_prefix}-upload-${env}) so it never collides with / depends
+# on a live legacy idseq-upload-<env> (the chamber-seed hook points CLI_UPLOAD_ROLE_ARN here).
+# =============================================================================
+data "aws_iam_policy_document" "upload_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    effect  = "Allow"
+    principals {
+      type        = "AWS"
+      identifiers = [aws_iam_role.app.arn]
+    }
+  }
+}
+
+resource "aws_iam_role" "upload" {
+  name                 = "${var.name_prefix}-upload-${var.environment}" # seqtoid-upload-staging
+  assume_role_policy   = data.aws_iam_policy_document.upload_assume.json
+  max_session_duration = 3600
+  tags                 = local.tags
+}
+
+data "aws_iam_policy_document" "upload_perms" {
+  # The actions the browser session needs, matched to get_upload_credentials' inline policy so the assumed
+  # session (role policy INTERSECT the passed inline policy) actually grants them. The inline policy narrows
+  # the resource to the specific input-file keys; this role allows the whole samples bucket.
+  statement {
+    sid       = "SampleUploadObjects"
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:CreateMultipartUpload", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+    resources = ["${aws_s3_bucket.samples.arn}/*"]
+  }
+  # SSE-KMS: the samples bucket is encrypted with the foundation app key; a PUT needs GenerateDataKey.
+  statement {
+    sid       = "SampleUploadKms"
+    effect    = "Allow"
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+    resources = [data.aws_kms_key.app.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "upload" {
+  name   = "upload"
+  role   = aws_iam_role.upload.id
+  policy = data.aws_iam_policy_document.upload_perms.json
 }
 
 # =============================================================================

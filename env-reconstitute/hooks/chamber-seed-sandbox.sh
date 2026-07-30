@@ -93,9 +93,30 @@ put S3_DATABASE_BUCKET  String      "${RECON_REFERENCE_BUCKET:-seqtoid-public-re
 put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
 # SFN notifications SQS: the cloned legacy value points at idseq-swipe-dev-web-sfn-notifications-queue,
 # which this env's IRSA role can't read -> shoryuken CrashLoopBackOff on boot (validate_queues). Repoint to
-# THIS env's own queue (idseq-swipe-<env>-web-sfn-notifications-queue; created by the workflows stack, and
-# the IRSA role granted sqs on it in the app stack). Name-based ARN so it is stable across re-spins.
-put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT_ID:-941377154785}:idseq-swipe-${RECON_ENV:-sandbox}-web-sfn-notifications-queue"
+# THIS env's own queue (${PFX}-swipe-<env>-web-sfn-notifications-queue; created by the app stack, which also
+# grants the IRSA role sqs on it). name_prefix scopes the name per env so it never collides with a live
+# legacy idseq-swipe-<env> queue. Name-based ARN so it is stable across re-spins.
+put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
+# CLI_UPLOAD_ROLE_ARN: the web IRSA assumes this to mint scoped upload creds for the browser/CLI local
+# upload. The cloned legacy value (idseq-upload-<env>) trusts the legacy web role, not this env's IRSA ->
+# sts:AssumeRole AccessDenied -> uploads fail. Repoint to this env's own upload role (app stack).
+put CLI_UPLOAD_ROLE_ARN String "arn:aws:iam::${ACCOUNT}:role/${PFX}-upload-${ENV}"
+# Legacy CDN asset host: CZID_CLOUDFRONT_ENDPOINT (+ its CLOUDFRONT_ENDPOINT alias) makes sandbox.rb's
+# `config.asset_host = ENV["CZID_CLOUDFRONT_ENDPOINT"]` emit asset URLs at the legacy CDN -> 404 -> BLANK
+# PAGE. This env has no CDN of its own; an ABSENT key -> asset_host = nil -> same-origin assets. DELETE
+# both (mirrors seqtoid-web lib/tasks/sandbox.rake, which deletes the same two keys for this env).
+del() { aws ssm delete-parameter --name "${DST}/$1" --region "$REGION" >/dev/null 2>&1 || true; }
+del CZID_CLOUDFRONT_ENDPOINT
+del CLOUDFRONT_ENDPOINT
+# GraphQL federation URL was cloned pointing at the legacy host; repoint to THIS env's own host.
+put GRAPHQL_FEDERATION_SERVICE_URL String "https://${DOMAIN}/graphqlfed"
+# AUTH0_CLI_AUDIENCE is the `aud` the server's JsonWebToken.verify_cli requires on the CLI's bearer
+# token. The seqtoid CLI presents its Auth0 ID token, whose `aud` is the CLI app's client_id (an
+# id_token's aud is ALWAYS the client_id, never an API URL) and which carries the `email` claim the
+# server uses to find the user. So this MUST equal that client_id -- NOT the env host. The previous
+# https://${DOMAIN} value made verify_cli 401 every CLI command with "not authenticated" (CLI b1ad31d /
+# SMP-1486). Web login is separate (AUTH0_LOGIN_AUDIENCE); AUTH0_DOMAIN is the shared Auth0 tenant.
+put AUTH0_CLI_AUDIENCE             String "ZUgpnLfFY64pS1LdW9PR6bMZFwhATuec"  # seqtoid CLI Auth0 client_id
 # OpenSearch: repoint ES/heatmap off the stale legacy pointers when the domain exists.
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
   put ES_ADDRESS         String       "https://${ES_ENDPOINT}"
@@ -103,5 +124,5 @@ if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
 fi
 
 echo "[chamber-seed] OK -- ${DST}/* seeded (cloned base + fresh infra pointers)."
-echo "[chamber-seed] NOTE: ES_ADDRESS/HEATMAP_ES_ADDRESS + SFN/graphql/workflows keys still point at"
-echo "[chamber-seed]       legacy (not built in this env yet) -- heatmap/pipeline features until then."
+echo "[chamber-seed] NOTE: ES_ADDRESS/HEATMAP_ES_ADDRESS + workflows keys still point at legacy"
+echo "[chamber-seed]       (not built in this env yet) -- heatmap/pipeline features until then."

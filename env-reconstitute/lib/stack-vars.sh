@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# lib/stack-vars.sh -- SSOT for the terraform -var flags each stack takes.
+#
+# Sourced by BOTH the reconstitute provision/teardown stages AND the CI tf-apply workflow, so the two
+# never drift. `stack_tf_vars <stack>` echoes the -var args for exactly one stack, reading the same RECON_*
+# environment the reconstitute config resolves (RECON_ENV, RECON_NAME_PREFIX, RECON_VPC_CIDR,
+# RECON_SINGLE_NAT, RECON_CREATE_GITHUB_OIDC, RECON_DB_SNAPSHOT, RECON_DEPLOYMENT_ENVIRONMENT).
+#
+# terraform errors on an UNDECLARED -var, so each stack must receive ONLY the vars it declares. The output
+# is intentionally word-split by the caller (a flat string of `-var=k=v` flags), so values must not contain
+# spaces -- they are resource-name fragments, CIDRs, and booleans, none of which do.
+stack_tf_vars() {
+  local stack="$1"
+  local args="-var=environment=${RECON_ENV}"
+  case "$stack" in
+    state-foundation/foundation)
+      args="${args} -var=single_nat_gateway=${RECON_SINGLE_NAT} -var=create_github_oidc_provider=${RECON_CREATE_GITHUB_OIDC:-true}"
+      [ -n "${RECON_VPC_CIDR:-}" ]    && args="${args} -var=vpc_cidr=${RECON_VPC_CIDR}"
+      [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"
+      # Foundation reads deployment_environment ONLY to scope the gha-tf-apply role's IAM to this env's
+      # isolated swipe namespace (idseq-swipe-<DE>-*). Blank -> the stack falls back to environment.
+      [ -n "${RECON_DEPLOYMENT_ENVIRONMENT:-}" ] && args="${args} -var=deployment_environment=${RECON_DEPLOYMENT_ENVIRONMENT}"
+      ;;
+    state-foundation/data)
+      [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"
+      # data does NOT own the OpenSearch heatmap domain (the `search` stack does); it must not try to
+      # recreate a second domain of the same name. Reconstitute always pairs data+search.
+      args="${args} -var=manage_opensearch=false"
+      # Optional: restore Aurora FROM a data-carrying snapshot instead of an empty cluster + re-import.
+      [ -n "${RECON_DB_SNAPSHOT:-}" ] && args="${args} -var=db_snapshot_identifier=${RECON_DB_SNAPSHOT}"
+      ;;
+    state-foundation/search | state-foundation/addons | state-foundation/app)
+      [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"
+      ;;
+    state-foundation/workflows)
+      [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"
+      # deployment_environment isolates the swipe app_name + aligner queues from a live legacy
+      # idseq-swipe-<env> sharing the account (blank -> the stack falls back to environment).
+      [ -n "${RECON_DEPLOYMENT_ENVIRONMENT:-}" ] && args="${args} -var=deployment_environment=${RECON_DEPLOYMENT_ENVIRONMENT}"
+      ;;
+  esac
+  echo "$args"
+}

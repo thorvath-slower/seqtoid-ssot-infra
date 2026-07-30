@@ -77,10 +77,24 @@ variable "eks_public_access_cidrs" {
 }
 
 # --- GitHub Actions OIDC (least-privilege deploy, no static keys) -------------
+# github_orgs is the canonical input: the OIDC deploy-role trusts every listed org.
+# During the merge-back transition (CZID-81/26) we trust the thorvath-slower fork (active development +
+# CI) AND the live IT-Academic-Research-Services org (main + integration merged back there), so deploys
+# work from either while the team cuts over. jsims-slower is also kept: Jay still deploys his own live
+# staging env from that org, so dropping it would break him.
+variable "github_orgs" {
+  description = "GitHub orgs allowed to assume the OIDC deploy role (fork + merged-back upstream + jsims)."
+  type        = list(string)
+  default     = ["thorvath-slower", "IT-Academic-Research-Services", "jsims-slower"]
+}
+
+# Retained for back-compat with any caller that still sets a single org. Folded into
+# the trust alongside github_orgs (empty default = ignored). Superseded by github_orgs
+# (jsims-slower now lives in that list, since Jay still deploys from it).
 variable "github_org" {
-  description = "GitHub org that owns the CZ ID repos (for the OIDC deploy-role trust)."
+  description = "DEPRECATED -- use github_orgs. Optional single legacy org, folded into the trust."
   type        = string
-  default     = "jsims-slower"
+  default     = ""
 }
 
 variable "github_deploy_repos" {
@@ -93,6 +107,40 @@ variable "github_deploy_ref" {
   description = "Git ref the deploy role is scoped to (branch protection in IAM)."
   type        = string
   default     = "refs/heads/main"
+}
+
+# The pipeline's deployment_environment (see workflows stack). Foundation needs it ONLY to scope the
+# tf-apply role's IAM permissions to this env's isolated swipe roles (idseq-swipe-<deployment_environment>-*)
+# rather than the broader idseq-swipe-* which, in a shared account, would overlap a live legacy env's roles.
+# Blank -> environment (unchanged for envs that do not isolate).
+variable "deployment_environment" {
+  type    = string
+  default = ""
+}
+
+# --- GitHub Actions terraform-apply role (see tf_apply_role.tf) ----------------
+variable "create_tf_apply_role" {
+  description = "Create the GitHub Actions OIDC terraform-apply role for this env (tf_apply_role.tf)."
+  type        = bool
+  default     = true
+}
+
+variable "tf_apply_org" {
+  description = "GitHub org that owns the ssot-infra repo the tf-apply workflow runs in (OIDC trust)."
+  type        = string
+  default     = "IT-Academic-Research-Services"
+}
+
+variable "tf_apply_repo" {
+  description = "Repo the tf-apply workflow runs in; the OIDC sub is repo:<org>/<repo>:environment:tf-apply-<env>."
+  type        = string
+  default     = "seqtoid-ssot-infra"
+}
+
+variable "tf_apply_managed_policy_arns" {
+  description = "Policy ARNs to attach to the tf-apply role. FAIL-CLOSED default [] = inert until a reviewed policy is set."
+  type        = list(string)
+  default     = []
 }
 
 # --- Registries ---------------------------------------------------------------

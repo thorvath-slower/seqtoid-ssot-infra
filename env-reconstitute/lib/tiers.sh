@@ -44,3 +44,19 @@ recon_skip_teardown() {
   [ "${RECON_PERSIST_TEARDOWN:-0}" = "1" ] && return 1
   return 0
 }
+
+# Stacks that cannot run terraform on an arm64 dev machine (the Rosetta wall) and must route through the
+# tf-apply CI channel instead. Only the workflows stack qualifies today: the swipe module transitively
+# pins hashicorp/template, which has no darwin_arm64 build. Space-separated; overridable.
+RECON_CI_STACKS="${RECON_CI_STACKS:-state-foundation/workflows}"
+
+# recon_stack_via_ci <stack> -> 0 (true) if this stack should be dispatched to the CI channel rather than
+# run locally. Gated by RECON_APPLY_VIA_CI so local-only runs (the default) are completely unaffected: a
+# machine that CAN run every stack (linux/amd64) just leaves RECON_APPLY_VIA_CI unset and runs it all.
+recon_stack_via_ci() {
+  [ "${RECON_APPLY_VIA_CI:-0}" = "1" ] || return 1
+  case " ${RECON_CI_STACKS} " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
