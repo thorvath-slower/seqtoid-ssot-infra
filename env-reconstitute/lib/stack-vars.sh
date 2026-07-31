@@ -20,6 +20,11 @@ stack_tf_vars() {
       # Foundation reads deployment_environment ONLY to scope the gha-tf-apply role's IAM to this env's
       # isolated swipe namespace (idseq-swipe-<DE>-*). Blank -> the stack falls back to environment.
       [ -n "${RECON_DEPLOYMENT_ENVIRONMENT:-}" ] && args="${args} -var=deployment_environment=${RECON_DEPLOYMENT_ENVIRONMENT}"
+      # Compute scale-to-zero node sizing (prod-preview only). Blank -> the foundation's min2/max6/desired4
+      # default, unchanged for dev/staging/sandbox/prod. Each guarded so lean envs never pass them.
+      [ -n "${RECON_EKS_NODE_MIN_SIZE:-}" ]     && args="${args} -var=eks_node_min_size=${RECON_EKS_NODE_MIN_SIZE}"
+      [ -n "${RECON_EKS_NODE_MAX_SIZE:-}" ]     && args="${args} -var=eks_node_max_size=${RECON_EKS_NODE_MAX_SIZE}"
+      [ -n "${RECON_EKS_NODE_DESIRED_SIZE:-}" ] && args="${args} -var=eks_node_desired_size=${RECON_EKS_NODE_DESIRED_SIZE}"
       ;;
     state-foundation/data)
       [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"

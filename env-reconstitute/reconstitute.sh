@@ -219,6 +219,13 @@ export RECON_TAXON_FULL_MIN_ROWS="${RECON_TAXON_FULL_MIN_ROWS:-$(policy "$ENV" t
 # Serverless v2 + multi-AZ Aurora/Redis failover (see infra/state-foundation/data + PROD-HA-MULTIREGION-DESIGN.md).
 export RECON_HA_PROFILE="${RECON_HA_PROFILE:-$(policy "$ENV" ha_profile "")}"
 
+# Compute scale-to-zero node sizing (foundation EKS managed nodegroup). Blank for dev/staging/sandbox/prod
+# -> the foundation's min2/max6/desired4 default, unchanged. prod-preview sets a lean floor (min/desired 1)
+# so it idles cheap and the cluster-autoscaler + HPA scale up on demand (see envs.conf prod-preview).
+export RECON_EKS_NODE_MIN_SIZE="${RECON_EKS_NODE_MIN_SIZE:-$(policy "$ENV" eks_node_min_size "")}"
+export RECON_EKS_NODE_MAX_SIZE="${RECON_EKS_NODE_MAX_SIZE:-$(policy "$ENV" eks_node_max_size "")}"
+export RECON_EKS_NODE_DESIRED_SIZE="${RECON_EKS_NODE_DESIRED_SIZE:-$(policy "$ENV" eks_node_desired_size "")}"
+
 # Per-env terraform S3 backend config (each env's state in its OWN account -- no cross-account
 # state). Resolved to an ABSOLUTE path (from infra/state-foundation/) so the provision/teardown
 # stages can pass it as -backend-config from inside any stack dir. If the configured file does
