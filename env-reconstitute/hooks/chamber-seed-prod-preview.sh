@@ -84,8 +84,14 @@ put() { # put <KEY> <TYPE> <VALUE>
 del() { aws ssm delete-parameter --name "${DST}/$1" --region "$REGION" >/dev/null 2>&1 || true; }
 
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
-WRITER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].Endpoint' --output text)"
+CLUSTER_WRITER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].Endpoint' --output text)"
 READER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].ReaderEndpoint' --output text)"
+# Prefer the RDS Proxy endpoint (ha_profile builds <NAME>-proxy) so the app gets transparent writer failover;
+# fall back to the cluster writer endpoint when no proxy exists (lean / non-HA).
+PROXY_EP="$(aws rds describe-db-proxies --db-proxy-name "${NAME}-proxy" --region "$REGION" --query 'DBProxies[0].Endpoint' --output text 2>/dev/null)"
+[ "$PROXY_EP" = "None" ] && PROXY_EP=""
+WRITER="${PROXY_EP:-$CLUSTER_WRITER}"
+[ -n "$PROXY_EP" ] && echo "[chamber-seed] RDS_ADDRESS -> RDS Proxy ${PROXY_EP} (transparent failover)"
 SECRET_ARN="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].MasterUserSecret.SecretArn' --output text)"
 DB_PW="$(aws secretsmanager get-secret-value --secret-id "$SECRET_ARN" --region "$REGION" --query 'SecretString' --output text | python3 -c 'import sys,json; print(json.load(sys.stdin)["password"])')"
 MASTER_USER="$(aws rds describe-db-clusters --db-cluster-identifier "$NAME" --region "$REGION" --query 'DBClusters[0].MasterUsername' --output text)"
