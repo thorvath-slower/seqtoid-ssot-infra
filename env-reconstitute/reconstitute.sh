@@ -224,6 +224,10 @@ export RECON_HA_PROFILE="${RECON_HA_PROFILE:-$(policy "$ENV" ha_profile "")}"
 # controller + node role + SQS interruption (NodePool/EC2NodeClass come via Argo from the deploy repo).
 export RECON_ENABLE_KARPENTER="${RECON_ENABLE_KARPENTER:-$(policy "$ENV" enable_karpenter "")}"
 
+# Samples-bucket CORS allowed origin (app stack) = the env's own host, scoped like dev (browser upload).
+# Derived from the smoke_url (scheme+host, no path). Blank smoke_url -> not set -> the stack default "*".
+[ -n "${RECON_SMOKE_URL:-}" ] && export RECON_CORS_ALLOWED_ORIGIN="${RECON_CORS_ALLOWED_ORIGIN:-${RECON_SMOKE_URL}}"
+
 # Compute scale-to-zero node sizing (foundation EKS managed nodegroup). Blank for dev/staging/sandbox/prod
 # -> the foundation's min2/max6/desired4 default, unchanged. prod-preview sets a lean floor (min/desired 1)
 # so it idles cheap and the cluster-autoscaler + HPA scale up on demand (see envs.conf prod-preview).
