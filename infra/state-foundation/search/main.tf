@@ -28,6 +28,13 @@ locals {
     ManagedBy   = "terraform"
     Foundation  = "search"
   }
+  # HA on iff a profile is set (prod-preview). Empty for dev/staging/sandbox/prod -> lean single-node path,
+  # so every gate below evaluates to its pre-existing value (zero plan-diff for those envs).
+  ha            = var.ha_profile != ""
+  os_type       = local.ha ? var.opensearch_ha_instance_type : var.opensearch_instance_type
+  os_count      = local.ha ? var.opensearch_ha_instance_count : var.opensearch_instance_count
+  os_zone_aware = local.os_count > 1
+  os_az_count   = local.os_zone_aware ? min(local.os_count, 3) : 1 # 2- or 3-AZ zone awareness
 }
 
 # --- Foundation lookups (by name; no remote_state coupling) -------------------
@@ -71,9 +78,21 @@ resource "aws_opensearch_domain" "heatmap" {
   engine_version = var.opensearch_engine_version
 
   cluster_config {
-    instance_type          = var.opensearch_instance_type
-    instance_count         = var.opensearch_instance_count
-    zone_awareness_enabled = var.opensearch_instance_count > 1
+    instance_type          = local.os_type
+    instance_count         = local.os_count
+    zone_awareness_enabled = local.os_zone_aware
+    # Spread the data nodes across 2-3 AZs when zone-aware (HA); absent for the lean single-node path.
+    dynamic "zone_awareness_config" {
+      for_each = local.os_zone_aware ? [1] : []
+      content {
+        availability_zone_count = local.os_az_count
+      }
+    }
+    # HA: a dedicated master quorum (default 3) separates cluster management from the data nodes so a data-node
+    # or AZ loss cannot destabilize the cluster. Lean: no dedicated masters (unchanged).
+    dedicated_master_enabled = local.ha
+    dedicated_master_count   = local.ha ? var.opensearch_ha_master_count : null
+    dedicated_master_type    = local.ha ? var.opensearch_ha_master_type : null
   }
 
   ebs_options {
@@ -82,9 +101,9 @@ resource "aws_opensearch_domain" "heatmap" {
     volume_type = "gp3"
   }
 
-  # Single-node -> one private subnet; multi-node zone-aware -> two.
+  # Lean single-node -> one private subnet; HA zone-aware -> one subnet per AZ (2-3).
   vpc_options {
-    subnet_ids         = slice(data.aws_subnets.private.ids, 0, var.opensearch_instance_count > 1 ? 2 : 1)
+    subnet_ids         = slice(data.aws_subnets.private.ids, 0, local.os_zone_aware ? local.os_az_count : 1)
     security_group_ids = [aws_security_group.opensearch.id]
   }
 
