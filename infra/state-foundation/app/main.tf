@@ -116,15 +116,23 @@ resource "aws_s3_bucket_accelerate_configuration" "samples" {
   status = "Enabled"
 }
 
-# Browser-based direct-to-S3 uploads (the sample upload path). Permissive for the rehearsal; the
-# real allowed origins are the app's own hosts -- tighten to var.ingress host when it is final.
+# Browser-based direct-to-S3 uploads (the sample upload path). MUST mirror dev:
+#   - expose_headers includes x-amz-checksum-sha256: the upload requests SHA256 checksums
+#     (ChecksumAlgorithm.SHA256), and MULTIPART (large-file) completion reads each part's
+#     x-amz-checksum-sha256 RESPONSE header -- the browser can only see it if CORS exposes it. Without it,
+#     large/multipart uploads fail while small single-PUT files (only need ETag) succeed, and a retry
+#     "works" only because ResumableUpload resumes the uploadId + reads part checksums server-side. This was
+#     the env-staging large-file upload failure (2026-07-31).
+#   - DELETE: the SDK issues AbortMultipartUpload to clean up on part failure.
+#   - allowed_origins scoped to the env's own host (var.cors_allowed_origins <- reconstitute passes the
+#     smoke_url); defaults to ["*"] so an env that does not pass it is unchanged.
 resource "aws_s3_bucket_cors_configuration" "samples" {
   bucket = aws_s3_bucket.samples.id
   cors_rule {
     allowed_headers = ["*"]
-    allowed_methods = ["GET", "PUT", "POST", "HEAD"]
-    allowed_origins = ["*"]
-    expose_headers  = ["ETag"]
+    allowed_methods = ["GET", "PUT", "POST", "HEAD", "DELETE"]
+    allowed_origins = [var.cors_allowed_origin]
+    expose_headers  = ["ETag", "x-amz-checksum-sha256"]
     max_age_seconds = 3000
   }
 }

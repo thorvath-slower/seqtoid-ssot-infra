@@ -77,3 +77,10 @@ variable "import_source_bucket_names" {
   type    = list(string)
   default = ["seqtoid-sandbox"]
 }
+
+# Allowed origin for the samples-bucket CORS (browser upload). Default "*" (unchanged for an env that does
+# not pass one); reconstitute passes the env's own host (smoke_url) to scope it, mirroring dev.
+variable "cors_allowed_origin" {
+  type    = string
+  default = "*"
+}

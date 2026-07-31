@@ -50,6 +50,9 @@ stack_tf_vars() {
       ;;
     state-foundation/app)
       [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"
+      # Samples-bucket CORS origin = the env's own host (scoped like dev). A single scheme+host token (no
+      # spaces/brackets) so it is safe through the intentional word-split. Blank -> the stack default "*".
+      [ -n "${RECON_CORS_ALLOWED_ORIGIN:-}" ] && args="${args} -var=cors_allowed_origin=${RECON_CORS_ALLOWED_ORIGIN}"
       ;;
     state-foundation/workflows)
       [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"
