@@ -43,7 +43,12 @@ stack_tf_vars() {
       # Blank (dev/staging/sandbox/prod) -> not passed -> the stack's lean single-node default, unchanged.
       [ -n "${RECON_HA_PROFILE:-}" ] && args="${args} -var=ha_profile=${RECON_HA_PROFILE}"
       ;;
-    state-foundation/addons | state-foundation/app)
+    state-foundation/addons)
+      [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"
+      # Karpenter (prod-preview only). Blank (other envs) -> not passed -> the stack default (false), unchanged.
+      [ -n "${RECON_ENABLE_KARPENTER:-}" ] && args="${args} -var=enable_karpenter=${RECON_ENABLE_KARPENTER}"
+      ;;
+    state-foundation/app)
       [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"
       ;;
     state-foundation/workflows)

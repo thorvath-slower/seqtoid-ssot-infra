@@ -219,6 +219,11 @@ export RECON_TAXON_FULL_MIN_ROWS="${RECON_TAXON_FULL_MIN_ROWS:-$(policy "$ENV" t
 # Serverless v2 + multi-AZ Aurora/Redis failover (see infra/state-foundation/data + PROD-HA-MULTIREGION-DESIGN.md).
 export RECON_HA_PROFILE="${RECON_HA_PROFILE:-$(policy "$ENV" ha_profile "")}"
 
+# Karpenter (addons stack). Blank/false for dev/staging/sandbox/prod -> managed nodegroup + cluster-autoscaler
+# only, unchanged. prod-preview sets enable_karpenter=true -> the addons module installs the Karpenter
+# controller + node role + SQS interruption (NodePool/EC2NodeClass come via Argo from the deploy repo).
+export RECON_ENABLE_KARPENTER="${RECON_ENABLE_KARPENTER:-$(policy "$ENV" enable_karpenter "")}"
+
 # Compute scale-to-zero node sizing (foundation EKS managed nodegroup). Blank for dev/staging/sandbox/prod
 # -> the foundation's min2/max6/desired4 default, unchanged. prod-preview sets a lean floor (min/desired 1)
 # so it idles cheap and the cluster-autoscaler + HPA scale up on demand (see envs.conf prod-preview).
