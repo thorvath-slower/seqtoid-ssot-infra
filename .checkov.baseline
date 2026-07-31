@@ -122,7 +122,7 @@
                     ]
                 },
                 {
-                    "resource": "aws_rds_cluster_instance.aurora[0]",
+                    "resource": "aws_rds_cluster_instance.aurora",
                     "check_ids": [
                         "CKV_AWS_118",
                         "CKV_AWS_226",

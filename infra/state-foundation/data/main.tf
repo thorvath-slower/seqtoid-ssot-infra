@@ -77,6 +77,9 @@ resource "aws_security_group" "aurora" {
 locals {
   # Restore from a snapshot when one is given; else create a fresh empty cluster.
   db_restore = var.db_snapshot_identifier != ""
+  # HA/autoscaling on iff a profile is set (prod-preview). Empty for dev/staging/sandbox/prod -> lean path,
+  # so every ha-gated attribute below evaluates to its pre-existing value (zero plan-diff for those envs).
+  ha = var.ha_profile != ""
 }
 
 resource "aws_rds_cluster" "aurora" {
@@ -99,12 +102,25 @@ resource "aws_rds_cluster" "aurora" {
   storage_encrypted = true
   kms_key_id        = data.aws_kms_key.app.arn
 
-  # Rehearsal env: minimal backups, no final snapshot, changes apply now.
+  # Rehearsal env: minimal backups, no final snapshot, changes apply now. (prod-preview is also a rehearsal
+  # that reconstitutes, so it keeps skip_final_snapshot + no deletion_protection -- HA there is about
+  # failover + scaling, not backup retention.)
   backup_retention_period         = 1
   skip_final_snapshot             = true
   apply_immediately               = true
   copy_tags_to_snapshot           = true
   enabled_cloudwatch_logs_exports = ["error", "slowquery"]
+
+  # Aurora Serverless v2 (ha_profile only): ACUs autoscale with load between the floor and ceiling. Absent on
+  # lean envs, so their provisioned instances are unaffected. Rendered only when local.ha, so no diff for the
+  # empty-profile envs. (Serverless v2 uses the default provisioned engine_mode + db.serverless instances.)
+  dynamic "serverlessv2_scaling_configuration" {
+    for_each = local.ha ? [1] : []
+    content {
+      min_capacity = var.aurora_min_acu
+      max_capacity = var.aurora_max_acu
+    }
+  }
 
   # snapshot_identifier is a restore-time input only; ignore drift so re-runs don't try to re-restore.
   lifecycle {
@@ -114,13 +130,15 @@ resource "aws_rds_cluster" "aurora" {
   tags = local.tags
 }
 
+# HA: >=2 instances so RDS spreads a writer + reader across AZs (automatic failover); db.serverless so the
+# Serverless v2 scaling config above governs sizing. Lean: the fixed count + provisioned class as before.
 resource "aws_rds_cluster_instance" "aurora" {
-  count                = var.db_instance_count
+  count                = local.ha ? max(var.db_instance_count, 2) : var.db_instance_count
   identifier           = "${local.name}-${count.index}"
   cluster_identifier   = aws_rds_cluster.aurora.id
   engine               = aws_rds_cluster.aurora.engine
   engine_version       = aws_rds_cluster.aurora.engine_version
-  instance_class       = var.db_instance_class
+  instance_class       = local.ha ? "db.serverless" : var.db_instance_class
   db_subnet_group_name = aws_db_subnet_group.aurora.name
   publicly_accessible  = false
   tags                 = local.tags
@@ -161,14 +179,16 @@ resource "aws_elasticache_replication_group" "redis" {
   engine               = "redis"
   engine_version       = var.redis_engine_version
   node_type            = var.redis_node_type
-  num_cache_clusters   = 1 # single node -- lean rehearsal; no automatic failover
-  port                 = 6379
+  # HA: 2 nodes across AZs with automatic failover; lean: single node, no failover (unchanged).
+  num_cache_clusters = local.ha ? 2 : 1
+  port               = 6379
 
   subnet_group_name          = aws_elasticache_subnet_group.redis.name
   security_group_ids         = [aws_security_group.redis.id]
   at_rest_encryption_enabled = true
   transit_encryption_enabled = false # in-VPC + SG-restricted; app connects without TLS
-  automatic_failover_enabled = false
+  automatic_failover_enabled = local.ha
+  multi_az_enabled           = local.ha
 
   apply_immediately = true
   tags              = local.tags
