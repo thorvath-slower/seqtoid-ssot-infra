@@ -20,6 +20,14 @@ ACCOUNT="$(policy "$ENV" aws_account "")"
 echo "RECON_ENV=${ENV}"
 echo "RECON_NAME_PREFIX=$(policy "$ENV" name_prefix "")"
 echo "RECON_DEPLOYMENT_ENVIRONMENT=$(policy "$ENV" deployment_environment "")"
+# Swipe MAIN batch queue ceiling by size_profile (MUST mirror reconstitute.sh so the CI tf-apply of the
+# workflows stack passes the SAME spot/on_demand max_vcpus stack-vars.sh expects -- otherwise a CI apply
+# reverts a prod env's main queue to the stack's 64 default and re-serializes host filtering). prod-shaped
+# -> a real ceiling; lean/default -> nothing emitted -> stack-vars passes nothing -> the 64 default.
+if [ "$(policy "$ENV" size_profile lean)" = "prod" ]; then
+  echo "RECON_SPOT_MAX_VCPUS=4096"
+  echo "RECON_ON_DEMAND_MAX_VCPUS=1024"
+fi
 echo "RECON_VPC_CIDR=$(policy "$ENV" vpc_cidr "")"
 echo "RECON_SINGLE_NAT=$(policy "$ENV" single_nat false)"
 echo "RECON_CREATE_GITHUB_OIDC=$(policy "$ENV" create_github_oidc true)"
