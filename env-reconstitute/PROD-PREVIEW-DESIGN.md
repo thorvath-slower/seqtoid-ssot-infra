@@ -72,20 +72,35 @@ Between dev and prod. Because it is in the prod account, any `--apply` demands a
 PRODUCTION gauntlet (there is no customer data to back up and no real-prod resource is touched). See the
 `prod-preview` block in config/envs.conf.
 
-## Bring-up pre-flight (needs prod-account access first)
+## Read-only survey findings (2026-07-31, profile idseq-prod, account 283694049553)
 
-Drafted now (no prod creds needed): the env entry (config/envs.conf), backend config
-(backend.prod-preview.hcl), and this design. Still to do, once the prod account is surveyed read-only:
+The prod account is **greenfield for the app** -- it hosts ONLY the seqtoid.org DNS + the static
+maintenance page + two support roles. The live production is NOT here. Concretely:
 
-1. Confirm the real prod VPC CIDR and adjust `prod-preview.vpc_cidr` if `10.150/16` overlaps.
-2. Bootstrap (or reuse) the prod-account terraform state backend; fill the KMS ARN in
-   backend.prod-preview.hcl.
-3. Run the name-collision preflight against real prod to prove `seqtoid-prod-preview*` clears every
-   existing prod name.
-4. Nail down the whitelist: the UCSF egress CIDR set (for the WAF) and the Auth0 internal-UCSF group.
-5. Decide the synthetic/sanitized data source for the isolated DB.
-6. Stand up the `apps/prod-preview` app-of-apps root + wire the pingpong dark color at
-   `prod.seqtoid.org`.
+- **Network:** the ONLY VPC is the ControlTower default `172.31.0.0/16`. prod-preview's `10.150.0.0/16`
+  (+ secondary `10.151.0.0/16`) do NOT overlap -> CIDRs confirmed. No app subnets/ALBs exist.
+- **No app infra:** 0 EKS clusters, 0 RDS clusters, 0 OpenSearch domains, 0 ECR repos, 0 ALBs, 0
+  `seqtoid-prod-preview*` / `czid-prod` IAM roles. Name-collision preflight is trivially clear (greenfield).
+- **DNS (zone `Z06464922PQDH81TR7C2R` = seqtoid.org, same-account):** the apex `seqtoid.org` + `www` +
+  `maintenance.seqtoid.org` all A-ALIAS to the maintenance-page CloudFront `d6ocgph4zigyk.cloudfront.net`
+  (origin bucket `maintenance.seqtoid.org`). **`prod.seqtoid.org` does NOT exist -> free for prod-preview
+  to claim** (external-dns upsert-only + txtOwnerId manages only that record; the apex stays untouched).
+  `envs.conf prod-preview.external_dns_zone_id` is now filled with this zone.
+- **No prod chamber:** 0 `/idseq-prod-web` SSM params -> confirms chamber-seed-prod-preview correctly clones
+  DEV, not a (nonexistent) prod chamber.
+
+What must be CREATED at bring-up (each an apply to the prod account -- gated, needs explicit go):
+1. TF state backend for the prod-preview workspace (fill the KMS ARN in backend.prod-preview.hcl).
+2. `REPLACE_PRODPREVIEW_CERT`: a us-west-2 ACM cert for `prod.seqtoid.org` (DNS-validated via Z06464922...);
+   none exists (the apex/maintenance certs are CloudFront/us-east-1).
+3. `REPLACE_PRODPREVIEW_WAF_ACL_ARN`: the deny-by-default allowlist Web ACL (UCSF egress CIDRs) + geofence;
+   the only existing regional WAF is `seqtoid-mailing-list-waf` (unrelated).
+4. `REPLACE_PRODPREVIEW_PUBLIC_SUBNETS`: filled after the prod-preview foundation builds the 10.150/16 VPC.
+5. The seqtoid-web ECR repo in the prod account (golden-image target) -- 0 repos today.
+6. Add the prod-preview account (283694049553) to the `seqtoid-sandbox` bucket policy (sandbox account
+   941377154785) for the S3-import feature -- mirrors the staging grant (see [[s3-import-iam-mirror-dev]]).
+7. Whitelist: the UCSF egress CIDR set (WAF) + the Auth0 internal-UCSF group; register `prod.seqtoid.org`
+   in the dev Auth0 app callbacks.
 
 CONSTRAINT: everything here is DRAFT / plan only. No apply touches the prod account without an explicit
-go, and real prod (`seqtoid.org`) is never in scope.
+go, and real prod (`seqtoid.org` maintenance page) is never in scope.
