@@ -199,6 +199,25 @@ module "swipe" {
   app_name = local.app_name
   tags     = local.tags
 
+  # SFN notifications -- THE mechanism seqtoid-web's HandleSfnNotifications shoryuken worker consumes to
+  # advance mngs stages, load per-stage results, and finalize a run. Passing sqs_queues makes swipe (a)
+  # create the queue <app_name>-web-sfn-notifications-queue, (b) wire the sfn-io-helper lambdas to publish
+  # to it -- per-stage `lastCompletedStage` events (stage_io) AND execution SUCCEEDED/FAILED events
+  # (reporting.notify_success/notify_failure) -- with the matching SendMessage IAM, and (c) create swipe's
+  # own SFN-state-change EventBridge rule. WITHOUT this the lambdas come up with empty SQS_QUEUE_URLS and no
+  # send IAM, so mngs runs reach a stage and STALL (they never auto-finalize) -- the P0 this fixes. Mirrors
+  # dev's cypherid-workflow-infra swipe.tf `sqs_queues.web`. This SUPERSEDES the reconstitute's hand-rolled
+  # notifications.tf (a custom EventBridge rule -> an app-stack queue) which only carried EXECUTION events,
+  # not per-stage -- both removed here (the custom rule also name-collides with swipe's own once this is on).
+  # chamber-seed-<env>.sh points SFN_NOTIFICATIONS_QUEUE_ARN at this queue; the app IRSA is granted consume
+  # on it in state-foundation/app.
+  sqs_queues = {
+    "web" = {
+      visibility_timeout_seconds = "120"
+      dead_letter                = "true"
+    }
+  }
+
   # Isolated engine-image ECR repo (default is the account-global 'swipe'). This env shares the staging
   # account with Jay's live czid-staging, which already owns 'swipe' -> give ours its own repo so we
   # neither collide on creation nor co-own a force_delete=true repo across two states. Our v1.4.9-ucsf.5
@@ -270,5 +289,48 @@ module "swipe" {
     NonHostAlignment : { spot = 2, on_demand = 2 },
     Postprocess : { spot = 2, on_demand = 2 },
     Experimental : { spot = 2, on_demand = 2 },
+  }
+}
+
+# --- Web app IRSA -> CONSUME swipe's SFN-notifications queue ------------------------------------------
+# seqtoid-web's HandleSfnNotifications shoryuken worker (IRSA role <name_prefix>-web-<env>) must RECEIVE +
+# DELETE from the notification queue swipe created above (sqs_queues.web) to advance + finalize runs. That
+# role is created by state-foundation/app, which does NOT carry this stack's deployment_environment scoping
+# -- so grant the consume HERE, where both the DE (-> the queue name <app_name>-web-sfn-notifications-queue)
+# and the queue exist. The app stack applies before this one (reconstitute FORWARD order), so the role is
+# present at apply time; we reference role + queue by their deterministic names. SendMessage on this queue
+# is granted to the sfn-io-helper lambdas by swipe itself -- this is only the consumer side. Supersedes the
+# app-stack SfnNotificationsQueue grant (which pointed at the now-orphaned app-owned queue).
+locals {
+  web_notifications_queue_arn = "arn:${local.partition}:sqs:${var.region}:${local.account_id}:${local.app_name}-web-sfn-notifications-queue"
+  app_irsa_role_name          = "${var.name_prefix}-web-${var.environment}" # e.g. seqtoid-web-staging
+}
+
+data "aws_iam_policy_document" "app_consume_sfn_notifications" {
+  statement {
+    sid       = "ConsumeSfnNotifications"
+    effect    = "Allow"
+    actions   = ["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"]
+    resources = [local.web_notifications_queue_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "app_consume_sfn_notifications" {
+  name       = "consume-sfn-notifications"
+  role       = local.app_irsa_role_name
+  policy     = data.aws_iam_policy_document.app_consume_sfn_notifications.json
+  depends_on = [module.swipe]
+
+  # Fail CLOSED on the Jay-collision. local.deployment_environment falls back to var.environment when the
+  # deployment_environment var is not passed (main.tf L27), which for staging is the bare "staging" -> app_name
+  # "idseq-swipe-staging" = Jay's LIVE pipeline in this same account. With sqs_queues set, swipe would then try
+  # to CREATE (adopt) his live idseq-swipe-staging-web-sfn-notifications-queue and this IRSA would consume it.
+  # No reconstitute-managed env legitimately resolves to idseq-swipe-staging (Jay's czid-staging is the legacy
+  # tf/envs/staging stack, not this one), so treat that value as a wiring bug and refuse to apply.
+  lifecycle {
+    precondition {
+      condition     = local.app_name != "idseq-swipe-staging"
+      error_message = "deployment_environment resolved to bare 'staging' -> app_name=idseq-swipe-staging, which collides with Jay's LIVE pipeline. Pass -var=deployment_environment=seqtoid-staging."
+    }
   }
 }

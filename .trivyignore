@@ -35,6 +35,18 @@ AWS-0051
 # by checkov CKV_AWS_79, which is evaluated on this repo's sources. Accepted 2026-07-27.
 AWS-0130
 
+# AWS-0095 ("SNS topic not encrypted") + AWS-0096 ("SQS queue not encrypted") -- fire INSIDE the same
+# vendored swipe fork (github.com/IT-Academic-Research-Services/swipe .../swipe-sfn/notifications.tf), on
+# the SFN-notifications SNS topic + SQS queue + DLQ that swipe creates when `sqs_queues` is passed -- which
+# the workflows stack now does so the pipeline auto-advances/finalizes like dev (module.swipe sqs_queues.web).
+# We do not own that third-party file (pinned by SHA); swipe's `sqs_queues` input is map(map(string)) with
+# ONLY visibility_timeout_seconds/dead_letter -- there is NO SSE/KMS knob, so encryption cannot be enabled
+# from our call site; it is an upstream swipe change (follow-up: add SSE-managed to the swipe fork, re-pin).
+# The messages carry only SFN execution-status metadata (executionArn, lastCompletedStage, SUCCEEDED/FAILED)
+# -- no sample data / PII. Parity with dev, which runs the same module + sqs_queues.web. Accepted 2026-07-30.
+AWS-0095
+AWS-0096
+
 # --- OPEN / pending decision (NOT accepted — re-evaluate, then remove) --------
 # AWS-0040 + AWS-0041: the foundation EKS cluster defaults to a PUBLIC API
 # endpoint open to 0.0.0.0/0 (foundation: endpoint_public_access = true,
