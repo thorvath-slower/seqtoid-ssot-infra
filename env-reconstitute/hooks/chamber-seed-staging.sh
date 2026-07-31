@@ -20,6 +20,23 @@ PFX="${RECON_NAME_PREFIX:-seqtoid}"
 ENV="${RECON_ENV:-staging}"
 REGION="${RECON_REGION:-us-west-2}"
 NAME="${PFX}-${ENV}"                 # seqtoid-staging
+
+# deployment_environment scopes the SWIPE pipeline identity (idseq-swipe-<DE>). This account also holds
+# Jay's LIVE idseq-swipe-staging-*, so DE MUST be the unique seqtoid value (seqtoid-staging), NEVER the bare
+# ENV=staging. Fail CLOSED rather than fall back to ${ENV}: a fallback here silently resolves to Jay's live
+# idseq-swipe-staging-* (which EXISTS), so shoryuken would consume/delete his prod pipeline notifications and
+# the app would dispatch jobs onto his state machines. reconstitute.sh exports RECON_DEPLOYMENT_ENVIRONMENT;
+# if it is empty we are being run wrong, so stop.
+DE="${RECON_DEPLOYMENT_ENVIRONMENT:-}"
+if [ -z "$DE" ]; then
+  echo "REAL FAILURE: RECON_DEPLOYMENT_ENVIRONMENT is empty. Refusing to fall back to ENV=${ENV}:" >&2
+  echo "  idseq-swipe-${ENV}-* is Jay's LIVE pipeline in account $(aws sts get-caller-identity --query Account --output text 2>/dev/null). Set RECON_DEPLOYMENT_ENVIRONMENT (e.g. seqtoid-staging)." >&2
+  exit 1
+fi
+if [ "$DE" = "$ENV" ] && [ "$ENV" = "staging" ]; then
+  echo "REAL FAILURE: deployment_environment==staging collides with Jay's LIVE idseq-swipe-staging. Use a unique DE (seqtoid-staging)." >&2
+  exit 1
+fi
 SRC="/idseq-${ENV}-web"             # legacy chamber (nearly-complete working set), READ-ONLY
 DST="/${PFX}-${ENV}-web"            # fresh seqtoid chamber the chart reads
 KMS_ALIAS="alias/${NAME}-app"        # foundation app key, for SecureString re-encryption
@@ -86,11 +103,13 @@ put SERVER_DOMAIN      String       "$DOMAIN"
 put BASEURL            String       "https://${DOMAIN}"
 put S3_DATABASE_BUCKET  String      "${RECON_REFERENCE_BUCKET:-seqtoid-public-references}"
 put S3_WORKFLOWS_BUCKET String      "${NAME}-workflows"
-# SFN notifications SQS: repoint off the cloned legacy value to THIS env's own queue, in THIS account
-# (the cloned value points at a dev/legacy queue this IRSA can't read -> shoryuken CrashLoop on boot).
-# name_prefix scopes the name (seqtoid-swipe-staging) so it never collides with Jay's LIVE legacy
-# idseq-swipe-staging-web-sfn-notifications-queue in this same account. Matches app/main.tf.
-put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:${PFX}-swipe-${ENV}-web-sfn-notifications-queue"
+# SFN notifications SQS: point shoryuken at the queue the SWIPE module creates + wires the sfn-io-helper
+# lambdas to publish to (per-stage + execution events) -- named <app_name>-web-sfn-notifications-queue =
+# idseq-swipe-<DE>-web-sfn-notifications-queue, matching workflows/main.tf sqs_queues.web. This SUPERSEDES
+# the old app-stack <PFX>-swipe-<ENV>-web queue (which only ever received EXECUTION events via a custom
+# EventBridge rule, never per-stage, so mngs runs never auto-finalized). DE scoping keeps it clear of Jay's
+# live idseq-swipe-staging-* in this account. The app IRSA is granted consume on it in the workflows stack.
+put SFN_NOTIFICATIONS_QUEUE_ARN String "arn:aws:sqs:${REGION}:${ACCOUNT}:idseq-swipe-${DE}-web-sfn-notifications-queue"
 # CLI_UPLOAD_ROLE_ARN: the web IRSA assumes this role to mint scoped upload creds for the browser/CLI local
 # upload (samples_helper#get_upload_credentials). The cloned legacy value is idseq-upload-<env> (Jay's role,
 # which trusts idseq-web-<env>, not our seqtoid-web-<env>) -> sts:AssumeRole AccessDenied -> uploads fail.
@@ -120,9 +139,10 @@ put AUTH0_CLI_AUDIENCE             String "ZUgpnLfFY64pS1LdW9PR6bMZFwhATuec"  # 
 # dispatches to. MUST equal the workflows stack's app_name = idseq-swipe-<deployment_environment>. Jay's
 # LIVE idseq-swipe-staging-* is in this account, so staging uses a unique deployment_environment
 # (RECON_DEPLOYMENT_ENVIRONMENT, e.g. seqtoid-staging) -> idseq-swipe-seqtoid-staging. Without this the
-# app would seed idseq-swipe-staging-* and dispatch onto Jay's live pipeline (cross-env leak). Blank
-# RECON_DEPLOYMENT_ENVIRONMENT falls back to ENV (the legacy idseq-swipe-<env>, unchanged for other envs).
-put SWIPE_APP_NAME     String       "idseq-swipe-${RECON_DEPLOYMENT_ENVIRONMENT:-${ENV}}"
+# app would seed idseq-swipe-staging-* and dispatch onto Jay's live pipeline (cross-env leak). ${DE} is the
+# fail-closed value guarded at the top of this hook -- blank RECON_DEPLOYMENT_ENVIRONMENT aborts the seed
+# rather than falling back to ENV=staging (which would resolve to Jay's live idseq-swipe-staging).
+put SWIPE_APP_NAME     String       "idseq-swipe-${DE}"
 # FRESH SECRET_KEY_BASE: do NOT ride the LIVE czid-staging session secret into the new env.
 put SECRET_KEY_BASE    SecureString "$(openssl rand -hex 64)"
 if [ -n "$ES_ENDPOINT" ] && [ "$ES_ENDPOINT" != "None" ]; then
