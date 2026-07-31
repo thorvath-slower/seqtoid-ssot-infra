@@ -25,16 +25,17 @@ DIR="${BASH_SOURCE%/*}"
 "${DIR}/dataload-sandbox.sh" "$@"
 
 # 2. Seed the workflows bucket with the pipeline WDLs (a fresh bucket is empty -> first run NoSuchKey).
-"${DIR}/seed-wdls-staging.sh"
+#    Shared, env-generic hook (driven by RECON_ENV/RECON_*) -- prod-preview reuses it too.
+"${DIR}/seed-wdls.sh"
 
 # 3. Seed the alpha-tester user rows so dev-Auth0 logins resolve to a local User (no-op unless
 #    RECON_SEED_USERS_SRC_ENV is set). MUST come after the migrate/confirm above (needs the users table).
-"${DIR}/seed-users-staging.sh"
+"${DIR}/seed-users.sh"
 
 # 4. Load the FULL taxon lineage (blue/green) over the chart's fast SLICE, so a rebuilt env serves the whole
 #    database (reports/heatmaps do not under-report taxa). Gated by RECON_TAXON_FULL_LOAD (default 1) and
 #    idempotent (skips when the DB is already full -- e.g. a fast-tier spin that restored a full RECON_DB_
 #    SNAPSHOT). MUST come after the confirm above (the chart slice load + schema must be in place first).
-"${DIR}/full-taxon-load-staging.sh"
+"${DIR}/full-taxon-load.sh"
 
 echo "[dataload-staging] OK -- schema confirmed + WDLs seeded + users seeded + full taxon lineage loaded"

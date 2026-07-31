@@ -157,7 +157,7 @@ fi
 # env-staging.seqtoid.org were added once via the Management API and PERSIST across rebuilds (Auth0 state
 # is never torn down), so only the chamber values need re-seeding here. This supersedes the env-domain
 # AUTH0_CLI_AUDIENCE set above -- while pointed at the dev tenant, all AUTH0_* come from dev for
-# consistency. Pairs with hooks/seed-users-staging.sh (the matching local User rows must exist too).
+# consistency. Pairs with hooks/seed-users.sh (the matching local User rows must exist too).
 # Gated on RECON_AUTH0_SRC_ENV -- unset => keep the cloned tenant (the future own-tenant state), so this
 # block is inert for any env that does not opt in. Cross-account read via the source env's profile.
 AUTH0_SRC_ENV="${RECON_AUTH0_SRC_ENV:-}"
