@@ -53,3 +53,14 @@ variable "external_dns_policy" {
   type    = string
   default = "upsert-only"
 }
+
+# Karpenter (prod-preview only). false (default) = the env keeps the foundation managed nodegroup +
+# cluster-autoscaler ONLY, so dev/staging/sandbox/prod create nothing new here (zero plan-diff). true
+# (prod-preview) installs the Karpenter controller + its IRSA, the node IAM role + instance profile, and
+# the SQS interruption queue + EventBridge rules -- so Karpenter can provision right-sized app nodes on
+# demand and consolidate empty ones to ZERO. The NodePool + EC2NodeClass CRs (what it provisions) are
+# applied via Argo from the deploy repo (cypherid-web-infra).
+variable "enable_karpenter" {
+  type    = bool
+  default = false
+}

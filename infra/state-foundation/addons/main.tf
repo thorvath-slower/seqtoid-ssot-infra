@@ -94,8 +94,17 @@ module "addons" {
   #   metrics-server -> HPA / kubectl top
   #   argo-rollouts  -> blue/green (pingPong) deploys
   #   argocd         -> GitOps engine the reconstitute bootstrap stage syncs the app-of-apps into
-  # karpenter is deliberately left OFF for now (the foundation already has a managed nodegroup;
-  # add it in a follow-up with its NodePool/NodeClass + SQS interruption).
+  # Karpenter (prod-preview only, gated on enable_karpenter): installs the controller + its IRSA, the node
+  # IAM role + instance profile, and the SQS interruption queue + EventBridge rules -- so Karpenter can
+  # provision right-sized app nodes on demand and consolidate empty ones to ZERO (the "literal 0-node app
+  # capacity" the foundation managed nodegroup can't do -- it keeps a >=1 system floor). The NodePool +
+  # EC2NodeClass CRs (what to provision + consolidation policy) are applied via Argo from the deploy repo.
+  # Disabled (default) for dev/staging/sandbox/prod -> the module creates nothing here for them.
+  enable_karpenter = var.enable_karpenter
+  # Deterministic node IAM role name so the EC2NodeClass (deploy repo) can reference it by spec.role.
+  karpenter_node = {
+    iam_role_use_name_prefix = false
+  }
   enable_aws_load_balancer_controller = true
   # Disable the LBC SERVICE mutator webhook. By default LBC registers a mutating webhook on ALL
   # Service creations (failurePolicy=Fail); while the LBC pods are still starting, that webhook has
@@ -148,4 +157,16 @@ module "addons" {
     ManagedBy   = "terraform"
     Foundation  = "addons"
   }
+}
+
+# Karpenter node identity + interruption queue, for the deploy-repo EC2NodeClass/NodePool (null when
+# enable_karpenter=false). The EC2NodeClass sets spec.role = node_iam_role_name; Karpenter reads the queue.
+output "karpenter_node_iam_role_name" {
+  value = try(module.addons.karpenter.node_iam_role_name, null)
+}
+output "karpenter_node_instance_profile_name" {
+  value = try(module.addons.karpenter.node_instance_profile_name, null)
+}
+output "karpenter_sqs_queue_name" {
+  value = try(module.addons.karpenter.sqs.queue_name, null)
 }
