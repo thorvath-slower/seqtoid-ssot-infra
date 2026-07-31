@@ -17,6 +17,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Platform semantic-version SSOT (SMP-1462): the root VERSION file is the one
+  # source of truth; fail the build if _shared/platform.tf drifts from it or a
+  # stack replaces its platform.tf symlink with a divergent copy. Self-contained
+  # (no AWS, no reusable) so it never touches the shared @v1 CI contract.
+  version-ssot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enforce platform-version SSOT
+        run: ./bin/check-version-ssot
+
   terraform-ci:
     uses: IT-Academic-Research-Services/seqtoid-ci-workflows/.github/workflows/terraform-ci.yml@v1
     with:

@@ -19,6 +19,9 @@ skipped=0
 have() { command -v "$1" >/dev/null 2>&1; }
 hdr()  { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 
+hdr "platform-version SSOT (VERSION == _shared/platform.tf)"
+if ./bin/check-version-ssot; then :; else fail=1; fi
+
 hdr "terraform fmt -check"
 if have terraform; then
   terraform fmt -check -recursive infra/ && echo "  ✓ formatted" || { echo "  ✗ run: terraform fmt -recursive infra/"; fail=1; }

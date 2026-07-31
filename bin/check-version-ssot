@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Enforce the platform semantic-version SSOT (SMP-1462).
+#
+# The repo-root `VERSION` file is the single source of truth for the seqtoid
+# platform's own release version. This check guarantees nothing drifts from it:
+#   1. VERSION exists and is a valid semver (X.Y.Z, optional -prerelease/+build).
+#   2. The shared `_shared/platform.tf` local `platform_version` equals VERSION.
+#   3. Every stack `platform.tf` is a SYMLINK to the shared file (so no stack
+#      can quietly replace it with a divergent copy).
+#
+# Pure bash -- no terraform, no cloud calls -- so it runs in `make check`/CI and
+# locally with identical results. Exit non-zero on any drift.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+fail=0
+err() { printf '  \033[31mX\033[0m %s\n' "$1" >&2; fail=1; }
+ok()  { printf '  \033[32mok\033[0m %s\n' "$1"; }
+
+# Canonical semver grammar (semver.org, simplified to the parts we use).
+SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+
+SHARED_PLATFORM="templates/terraform-stack/_shared/platform.tf"
+
+# 1. Root VERSION exists + is valid semver.
+if [ ! -f VERSION ]; then
+  err "root VERSION file is missing (it is the platform-version SSOT)"
+  echo; echo "version-ssot: FAILED"; exit 1
+fi
+root_version="$(tr -d '[:space:]' < VERSION)"
+if [ -z "$root_version" ]; then
+  err "VERSION is empty"
+elif ! printf '%s' "$root_version" | grep -Eq "$SEMVER"; then
+  err "VERSION='$root_version' is not valid semver (expected X.Y.Z[-pre][+build])"
+else
+  ok "VERSION = $root_version (valid semver)"
+fi
+
+# 2. Shared platform.tf local matches VERSION.
+if [ ! -f "$SHARED_PLATFORM" ]; then
+  err "$SHARED_PLATFORM is missing (the Terraform side of the SSOT)"
+else
+  tf_version="$(grep -Eo 'platform_version[[:space:]]*=[[:space:]]*"[^"]+"' "$SHARED_PLATFORM" \
+    | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+  if [ -z "$tf_version" ]; then
+    err "could not find local.platform_version in $SHARED_PLATFORM"
+  elif [ "$tf_version" != "$root_version" ]; then
+    err "drift: $SHARED_PLATFORM platform_version='$tf_version' != VERSION='$root_version'"
+  else
+    ok "$SHARED_PLATFORM platform_version matches VERSION"
+  fi
+fi
+
+# 3. Every stack platform.tf must be a symlink to the shared file (never a copy).
+while IFS= read -r link; do
+  link="${link#./}"
+  [ "$link" = "$SHARED_PLATFORM" ] && continue
+  if [ -L "$link" ]; then
+    target="$(cd "$(dirname "$link")" && readlink "$(basename "$link")")"
+    resolved="$(cd "$(dirname "$link")" && cd "$(dirname "$target")" 2>/dev/null && pwd)/$(basename "$target")"
+    canonical="$(cd "$(dirname "$SHARED_PLATFORM")" && pwd)/$(basename "$SHARED_PLATFORM")"
+    if [ "$resolved" = "$canonical" ]; then
+      ok "$link -> shared platform.tf (symlink)"
+    else
+      err "$link is a symlink but not to $SHARED_PLATFORM (points at $target)"
+    fi
+  else
+    err "$link is a real file, not a symlink to the shared platform.tf (would drift)"
+  fi
+done < <(find . -name platform.tf -not -path './.git/*' | sort)
+
+echo
+if [ "$fail" -ne 0 ]; then
+  echo "version-ssot: FAILED (platform-version SSOT drift -- fix above)"
+else
+  echo "version-ssot: OK (platform version pinned once in VERSION)"
+fi
+exit "$fail"

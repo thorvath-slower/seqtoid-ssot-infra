@@ -25,6 +25,9 @@ provider "aws" {
       ManagedBy   = "terraform"
       Environment = var.environment
       Stack       = "example"
+      # Platform release stamp -- derived from the SSOT (VERSION / _shared/platform.tf,
+      # symlinked into this stack as platform.tf). Never hardcode a version here.
+      Version = local.platform_version
     }
   }
 }

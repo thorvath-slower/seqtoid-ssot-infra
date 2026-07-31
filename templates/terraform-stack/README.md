@@ -32,13 +32,25 @@ A starter template for **Terraform** infrastructure on the CZ ID platform — th
 A **component** (a.k.a. stack) is the unit of `apply`. Keep them small and single-purpose.
 
 ## Version SSOT
-- Terraform version: **`.terraform-version`** — read by `hashicorp/setup-terraform@v2` via `terraform_version`.
-- Provider versions: **`_shared/versions.tf`**, symlinked into each stack as `versions.tf`. Bump once here and every stack moves together.
+Two distinct axes, each pinned exactly once:
+- **Toolchain / provider versions** (what Terraform + the providers are):
+  - Terraform version: **`.terraform-version`** — read by `hashicorp/setup-terraform@v2` via `terraform_version`.
+  - Provider versions: **`_shared/versions.tf`**, symlinked into each stack as `versions.tf`. Bump once here and every stack moves together.
+    ```bash
+    # add the shared versions.tf to a new stack:
+    cd envs/dev/<component>
+    ln -s ../../../_shared/versions.tf versions.tf
+    ```
+- **Platform release version** (what release of *our* platform this is): the repo-root
+  **`VERSION`** file, mirrored into **`_shared/platform.tf`** as `local.platform_version`
+  (kept in sync by `bin/check-version-ssot`, run by `make check` / CI). Symlink it into a
+  stack and stamp it so resources are traceable to one release:
   ```bash
-  # add the shared versions.tf to a new stack:
   cd envs/dev/<component>
-  ln -s ../../../_shared/versions.tf versions.tf
+  ln -s ../../../_shared/platform.tf platform.tf
+  # then, e.g.:  default_tags { tags = { Version = local.platform_version } }
   ```
+  See [`docs/platform/09-semantic-versioning-ssot.md`](../../docs/platform/09-semantic-versioning-ssot.md).
 
 ## State
 - Remote state lives in the per-account foundation bucket **`czid-tfstate-<account_id>-<region>`** (stood up by the `czid-infra` state-foundation).

@@ -10,6 +10,10 @@ check: ## Run all CI checks locally (terraform fmt + validate + security scanner
 fmt: ## Auto-format the IaC (terraform fmt -recursive infra/)
 	@terraform fmt -recursive infra/
 
+.PHONY: version-check
+version-check: ## Enforce the platform-version SSOT (root VERSION == _shared/platform.tf)
+	@./bin/check-version-ssot
+
 .PHONY: env-reconstitute
 env-reconstitute: ## Tear down + rebuild an env (ENV=dev|staging|prod|sandbox; APPLY=1 to execute, else plan; ONLY="stages" to scope). dev enabled; staging held; prod heavily guarded; sandbox = isolated rehearsal account.
 	@test -n "$(ENV)" || { echo "usage: make env-reconstitute ENV=dev [APPLY=1] [ONLY=\"provision bootstrap ...\"]"; exit 2; }; \

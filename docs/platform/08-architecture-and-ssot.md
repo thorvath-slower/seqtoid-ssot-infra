@@ -101,6 +101,11 @@ before merging. Full runbook: [`docs/ONBOARDING.md`](../ONBOARDING.md) in this r
 > `security.yml` / `terraform-ci.yml` / `flake8-action` at the moving `@v1` tag, so one
 > edit there propagates everywhere. See [ci-workflows onboarding](repos/ci-workflows-onboarding.md).
 
+> **Version SSOT too.** Two more version axes are each pinned once: the *toolchain*
+> (`.terraform-version` + the symlinked `_shared/versions.tf`) and the *platform release
+> version* (the repo-root `VERSION` file). See
+> [09 — Semantic Versioning SSOT](09-semantic-versioning-ssot.md).
+
 ## 3. Environments — dev / staging / prod / sandbox
 
 Infrastructure spans **four AWS accounts** — `dev`, `staging`, `prod`, and `support` —
