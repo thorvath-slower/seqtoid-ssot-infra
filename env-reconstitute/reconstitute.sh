@@ -151,6 +151,16 @@ export RECON_NAME_PREFIX="${RECON_NAME_PREFIX:-$(policy "$ENV" name_prefix "")}"
 # unique token (e.g. seqtoid-staging) where a live legacy idseq-swipe-<env> shares the account, so the
 # swipe app_name (idseq-swipe-<deployment_environment>) + aligner queues never collide. See envs.conf.
 export RECON_DEPLOYMENT_ENVIRONMENT="${RECON_DEPLOYMENT_ENVIRONMENT:-$(policy "$ENV" deployment_environment "")}"
+# Swipe MAIN Batch queue sizing (host-filter/postprocess/experimental) by size_profile. The workflows
+# stack defaults spot/on_demand max_vcpus to 64 -- fine for a lean throwaway, but a prod-shaped env then
+# serializes a burst of samples behind ~4 concurrent 128GB host-filter jobs (samples taking hours). A
+# prod profile gets a real ceiling (min stays 0, so it still idles free). Blank on lean/default -> not
+# passed -> the stack's 64 default, unchanged. (The aligner queues are already sized 9600 in-stack.)
+export RECON_SIZE_PROFILE="${RECON_SIZE_PROFILE:-$(policy "$ENV" size_profile lean)}"
+if [ "$RECON_SIZE_PROFILE" = "prod" ]; then
+  export RECON_SPOT_MAX_VCPUS="${RECON_SPOT_MAX_VCPUS:-4096}"
+  export RECON_ON_DEMAND_MAX_VCPUS="${RECON_ON_DEMAND_MAX_VCPUS:-1024}"
+fi
 # Whether the foundation creates the account-global GitHub OIDC provider (false = data-source the
 # existing one; needed where it already exists, e.g. sandbox's legacy account). Default true.
 export RECON_CREATE_GITHUB_OIDC="${RECON_CREATE_GITHUB_OIDC:-$(policy "$ENV" create_github_oidc true)}"
