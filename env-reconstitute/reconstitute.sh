@@ -214,6 +214,11 @@ export RECON_TAXON_FULL_VERSION="${RECON_TAXON_FULL_VERSION:-$(policy "$ENV" tax
 export RECON_TAXON_FULL_FILE_KEY="${RECON_TAXON_FULL_FILE_KEY:-$(policy "$ENV" taxon_full_file_key "")}"
 export RECON_TAXON_FULL_MIN_ROWS="${RECON_TAXON_FULL_MIN_ROWS:-$(policy "$ENV" taxon_full_min_rows "")}"
 
+# HA/autoscaling profile (data + search stacks). Blank for dev/staging/sandbox/prod -> the stacks' lean
+# defaults (single-AZ, fixed sizing), unchanged. prod-preview sets ha_profile=multi-region -> Aurora
+# Serverless v2 + multi-AZ Aurora/Redis failover (see infra/state-foundation/data + PROD-HA-MULTIREGION-DESIGN.md).
+export RECON_HA_PROFILE="${RECON_HA_PROFILE:-$(policy "$ENV" ha_profile "")}"
+
 # Per-env terraform S3 backend config (each env's state in its OWN account -- no cross-account
 # state). Resolved to an ABSOLUTE path (from infra/state-foundation/) so the provision/teardown
 # stages can pass it as -backend-config from inside any stack dir. If the configured file does

@@ -28,6 +28,9 @@ stack_tf_vars() {
       args="${args} -var=manage_opensearch=false"
       # Optional: restore Aurora FROM a data-carrying snapshot instead of an empty cluster + re-import.
       [ -n "${RECON_DB_SNAPSHOT:-}" ] && args="${args} -var=db_snapshot_identifier=${RECON_DB_SNAPSHOT}"
+      # HA/autoscaling profile (prod-preview only): turns on Aurora Serverless v2 + multi-AZ Aurora/Redis
+      # failover. Blank (dev/staging/sandbox/prod) -> not passed -> the stack's lean defaults, unchanged.
+      [ -n "${RECON_HA_PROFILE:-}" ] && args="${args} -var=ha_profile=${RECON_HA_PROFILE}"
       ;;
     state-foundation/search | state-foundation/addons | state-foundation/app)
       [ -n "${RECON_NAME_PREFIX:-}" ] && args="${args} -var=name_prefix=${RECON_NAME_PREFIX}"

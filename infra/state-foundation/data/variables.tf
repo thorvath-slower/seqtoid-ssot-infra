@@ -87,3 +87,27 @@ variable "redis_node_type" {
   type    = string
   default = "cache.t4g.micro" # lean rehearsal sizing
 }
+
+# --- HA / autoscaling profile (prod-preview only) ----------------------------
+# Empty (the default) = LEAN: single-AZ, fixed-size provisioned Aurora + single-node Redis. dev / staging /
+# sandbox / prod leave this unset, so every gate below is off and their plans are UNCHANGED (zero diff).
+# A non-empty profile -- ONLY prod-preview sets ha_profile=multi-region -- turns on demand-driven, failover-
+# resilient sizing: Aurora Serverless v2 (ACUs autoscale aurora_min_acu -> aurora_max_acu with load) across
+# >=2 instances that RDS spreads over different AZs (automatic writer failover), and a multi-AZ Redis
+# replication group with automatic failover. NOTE: deliberately NO deletion-protection / final snapshots --
+# prod-preview is a rehearsal that reconstitutes (teardown must succeed); those are real-prod concerns, and
+# real prod is a separate static site NOT managed by this stack.
+variable "ha_profile" {
+  type    = string
+  default = ""
+}
+variable "aurora_min_acu" {
+  description = "Aurora Serverless v2 scale-down floor (ACU). Used only when ha_profile != \"\"."
+  type        = number
+  default     = 0.5
+}
+variable "aurora_max_acu" {
+  description = "Aurora Serverless v2 scale-up ceiling (ACU). Used only when ha_profile != \"\"."
+  type        = number
+  default     = 16
+}
