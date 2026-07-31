@@ -90,15 +90,20 @@ IMAGE="$(kubectl get pod -n "$NS" "$WEB" -o jsonpath='{.spec.containers[?(@.name
 SA="$(kubectl get pod -n "$NS" "$WEB" -o jsonpath='{.spec.serviceAccountName}' 2>/dev/null)"
 SA="${SA:-${RECON_APP_SERVICE_ACCOUNT:-default}}"
 [ -n "$IMAGE" ] || { echo "REAL FAILURE: could not resolve web image from pod ${WEB}"; exit 1; }
+# RAILS_ENV drives database.yml's DB name (idseq_<RAILS_ENV>), so the Job MUST use the SAME value the live
+# web pod runs -- read it from the pod (set by the chart per env) rather than hardcode. Falls back to a
+# config override then "staging". Env-generic: staging runs "staging", prod-preview whatever its chart sets.
+RENV="$(kubectl exec -n "$NS" "$WEB" -c rails -- bash -lc 'printf %s "${RAILS_ENV:-}"' 2>/dev/null)"
+RENV="${RENV:-${RECON_RAILS_ENV:-staging}}"
 echo "[full-taxon-load] launching blue/green full load: version=${VERSION} key=s3://${BUCKET}/${FILE_KEY}"
 echo "[full-taxon-load]   image=${IMAGE} sa=${SA} require_verify=${REQUIRE_VERIFY} timeout=${TIMEOUT}s"
 
 # Clean any prior terminal Job so re-runs do not collide on the fixed name.
 kubectl delete job "$JOB" -n "$NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
 
-# Isolated Job: RAILS_ENV=staging (database.yml keys off it -> idseq_staging, NOT the default idseq), a
-# memory request that fits the reservation headroom with a limit high enough for the ~2GB in-memory parse,
-# backoffLimit 0 (a failed load must surface, not silently retry a half-swap).
+# Isolated Job: RAILS_ENV=${RENV} (database.yml keys off it -> idseq_<RENV>, NOT the default idseq; taken
+# from the live web pod above), a memory request that fits the reservation headroom with a limit high enough
+# for the ~2GB in-memory parse, backoffLimit 0 (a failed load must surface, not silently retry a half-swap).
 kubectl apply -f - <<YAML
 apiVersion: batch/v1
 kind: Job
@@ -125,7 +130,7 @@ spec:
           args:
             - |
               cd /app
-              export RAILS_ENV=staging RACK_ENV=staging
+              export RAILS_ENV=${RENV} RACK_ENV=${RENV}
               echo "=== taxonomy:load blue/green (full ${VERSION}) start \$(date) RAILS_ENV=\$RAILS_ENV ==="
               REQUIRE_VERIFY=${REQUIRE_VERIFY} \
               CANDIDATE_VERSION=${VERSION} \
