@@ -33,6 +33,10 @@ stack_tf_vars() {
       args="${args} -var=manage_opensearch=false"
       # Optional: restore Aurora FROM a data-carrying snapshot instead of an empty cluster + re-import.
       [ -n "${RECON_DB_SNAPSHOT:-}" ] && args="${args} -var=db_snapshot_identifier=${RECON_DB_SNAPSHOT}"
+      # Aurora instance count. staging sets 2 (writer + reader across AZs = Multi-AZ failover, SMP-1465);
+      # blank for other envs -> not passed -> the stack default (1). Independent of ha_profile: staging
+      # gets the reader on PROVISIONED instances without switching to Serverless v2 + RDS Proxy.
+      [ -n "${RECON_DB_INSTANCE_COUNT:-}" ] && args="${args} -var=db_instance_count=${RECON_DB_INSTANCE_COUNT}"
       # HA/autoscaling profile (prod-preview only): turns on Aurora Serverless v2 + multi-AZ Aurora/Redis
       # failover. Blank (dev/staging/sandbox/prod) -> not passed -> the stack's lean defaults, unchanged.
       [ -n "${RECON_HA_PROFILE:-}" ] && args="${args} -var=ha_profile=${RECON_HA_PROFILE}"

@@ -219,6 +219,12 @@ export RECON_TAXON_FULL_MIN_ROWS="${RECON_TAXON_FULL_MIN_ROWS:-$(policy "$ENV" t
 # Serverless v2 + multi-AZ Aurora/Redis failover (see infra/state-foundation/data + PROD-HA-MULTIREGION-DESIGN.md).
 export RECON_HA_PROFILE="${RECON_HA_PROFILE:-$(policy "$ENV" ha_profile "")}"
 
+# Aurora instance count (data stack). Blank for dev/sandbox/prod -> the stack default (1, single instance),
+# unchanged. staging sets db_instance_count=2 -> a writer + a reader RDS spreads across AZs for Multi-AZ
+# automatic failover, WITHOUT ha_profile (staging stays provisioned, not Serverless v2 + RDS Proxy). This
+# is the lean failover knob (SMP-1465); prod-preview leaves it blank because ha_profile already forces >=2.
+export RECON_DB_INSTANCE_COUNT="${RECON_DB_INSTANCE_COUNT:-$(policy "$ENV" db_instance_count "")}"
+
 # Karpenter (addons stack). Blank/false for dev/staging/sandbox/prod -> managed nodegroup + cluster-autoscaler
 # only, unchanged. prod-preview sets enable_karpenter=true -> the addons module installs the Karpenter
 # controller + node role + SQS interruption (NodePool/EC2NodeClass come via Argo from the deploy repo).

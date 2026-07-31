@@ -23,6 +23,9 @@ echo "RECON_DEPLOYMENT_ENVIRONMENT=$(policy "$ENV" deployment_environment "")"
 echo "RECON_VPC_CIDR=$(policy "$ENV" vpc_cidr "")"
 echo "RECON_SINGLE_NAT=$(policy "$ENV" single_nat false)"
 echo "RECON_CREATE_GITHUB_OIDC=$(policy "$ENV" create_github_oidc true)"
+# Aurora instance count (data stack). Emitted so a data-stack apply via the CI tf-apply channel matches the
+# local reconstitute path -- staging=2 (Multi-AZ failover, SMP-1465), blank elsewhere -> data stack default (1).
+echo "RECON_DB_INSTANCE_COUNT=$(policy "$ENV" db_instance_count "")"
 echo "CI_AWS_ACCOUNT=${ACCOUNT}"
 echo "CI_REGION=$(policy "$ENV" region us-west-2)"
 echo "CI_BACKEND_HCL=${BACKEND}"
