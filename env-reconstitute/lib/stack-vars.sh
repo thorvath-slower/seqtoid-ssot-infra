@@ -4,7 +4,8 @@
 # Sourced by BOTH the reconstitute provision/teardown stages AND the CI tf-apply workflow, so the two
 # never drift. `stack_tf_vars <stack>` echoes the -var args for exactly one stack, reading the same RECON_*
 # environment the reconstitute config resolves (RECON_ENV, RECON_NAME_PREFIX, RECON_VPC_CIDR,
-# RECON_SINGLE_NAT, RECON_CREATE_GITHUB_OIDC, RECON_DB_SNAPSHOT, RECON_DEPLOYMENT_ENVIRONMENT).
+# RECON_SINGLE_NAT, RECON_CREATE_GITHUB_OIDC, RECON_DB_SNAPSHOT, RECON_DEPLOYMENT_ENVIRONMENT,
+# RECON_SPOT_MAX_VCPUS, RECON_ON_DEMAND_MAX_VCPUS).
 #
 # terraform errors on an UNDECLARED -var, so each stack must receive ONLY the vars it declares. The output
 # is intentionally word-split by the caller (a flat string of `-var=k=v` flags), so values must not contain
@@ -63,6 +64,10 @@ stack_tf_vars() {
       # deployment_environment isolates the swipe app_name + aligner queues from a live legacy
       # idseq-swipe-<env> sharing the account (blank -> the stack falls back to environment).
       [ -n "${RECON_DEPLOYMENT_ENVIRONMENT:-}" ] && args="${args} -var=deployment_environment=${RECON_DEPLOYMENT_ENVIRONMENT}"
+      # Swipe MAIN queue ceiling by size_profile (reconstitute derives these; prod-shaped only). Blank on
+      # a lean env -> not passed -> the stack's 64 default. Without this a prod env serializes host-filter.
+      [ -n "${RECON_SPOT_MAX_VCPUS:-}" ]      && args="${args} -var=spot_max_vcpus=${RECON_SPOT_MAX_VCPUS}"
+      [ -n "${RECON_ON_DEMAND_MAX_VCPUS:-}" ] && args="${args} -var=on_demand_max_vcpus=${RECON_ON_DEMAND_MAX_VCPUS}"
       ;;
   esac
   echo "$args"
