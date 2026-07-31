@@ -144,6 +144,79 @@ resource "aws_rds_cluster_instance" "aurora" {
   tags                 = local.tags
 }
 
+# --- RDS Proxy (ha_profile only): transparent failover + connection pooling ---------------------------
+# The app connects to the PROXY endpoint (chamber RDS_ADDRESS). On an Aurora failover the proxy holds the
+# client connections and repoints to the promoted writer, so the app reconnects WITHOUT a visible blip --
+# the "seamless database failover" half of the HA story. Absent on lean envs (count 0 when ha_profile empty),
+# so dev/staging/sandbox/prod are unchanged. The proxy authenticates to Aurora with the RDS-managed master
+# secret; clients authenticate to the proxy with the same DB creds. It sits in the VPC with the Aurora SG
+# (3306 from the VPC CIDR), so app pods reach the proxy and the proxy reaches Aurora, all in-VPC.
+resource "aws_iam_role" "rds_proxy" {
+  count = local.ha ? 1 : 0
+  name  = "${local.name}-rds-proxy"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "rds.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy" "rds_proxy" {
+  count = local.ha ? 1 : 0
+  name  = "read-master-secret"
+  role  = aws_iam_role.rds_proxy[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+        Resource = aws_rds_cluster.aurora.master_user_secret[0].secret_arn
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["kms:Decrypt"]
+        Resource  = "*"
+        Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.${var.region}.amazonaws.com" } }
+      },
+    ]
+  })
+}
+
+resource "aws_db_proxy" "aurora" {
+  count                  = local.ha ? 1 : 0
+  name                   = "${local.name}-proxy"
+  engine_family          = "MYSQL"
+  role_arn               = aws_iam_role.rds_proxy[0].arn
+  vpc_subnet_ids         = data.aws_subnets.private.ids
+  vpc_security_group_ids = [aws_security_group.aurora.id]
+  require_tls            = false # in-VPC + SG-restricted; the app connects without TLS (matches Aurora/Redis)
+  idle_client_timeout    = 1800
+  auth {
+    auth_scheme = "SECRETS"
+    secret_arn  = aws_rds_cluster.aurora.master_user_secret[0].secret_arn
+    iam_auth    = "DISABLED"
+  }
+  tags = local.tags
+}
+
+resource "aws_db_proxy_default_target_group" "aurora" {
+  count         = local.ha ? 1 : 0
+  db_proxy_name = aws_db_proxy.aurora[0].name
+  connection_pool_config {
+    max_connections_percent      = 100
+    max_idle_connections_percent = 50
+    connection_borrow_timeout    = 120
+  }
+}
+
+resource "aws_db_proxy_target" "aurora" {
+  count                 = local.ha ? 1 : 0
+  db_proxy_name         = aws_db_proxy.aurora[0].name
+  target_group_name     = aws_db_proxy_default_target_group.aurora[0].name
+  db_cluster_identifier = aws_rds_cluster.aurora.id
+}
+
 # =============================================================================
 # Redis
 # =============================================================================
