@@ -143,6 +143,21 @@ variable "tf_apply_managed_policy_arns" {
   default     = []
 }
 
+variable "create_tf_bootstrap_role" {
+  description = "Create the privileged GitHub Actions OIDC foundation-bootstrap role for this env (tf_bootstrap_role.tf). Off = foundation stays a local-admin apply for this env."
+  type        = bool
+  default     = true
+}
+
+variable "tf_bootstrap_managed_policy_arns" {
+  description = "Managed policy ARNs on the foundation-bootstrap role. Default PowerUserAccess + IAMFullAccess: foundation needs full IAM (it creates the tf-apply role, IRSA roles, the rds-proxy role, the GitHub OIDC provider) and broad service access, but this deliberately withholds Organizations/account/billing that AdministratorAccess would add. The reviewer-gated tf-bootstrap-<env> Environment + foundation-only workflow pinning are the real control."
+  type        = list(string)
+  default = [
+    "arn:aws:iam::aws:policy/PowerUserAccess",
+    "arn:aws:iam::aws:policy/IAMFullAccess",
+  ]
+}
+
 # --- Registries ---------------------------------------------------------------
 variable "ecr_repositories" {
   type = list(string)

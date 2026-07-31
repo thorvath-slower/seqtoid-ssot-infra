@@ -1,0 +1,100 @@
+name: tf-bootstrap
+
+# Privileged, reviewer-gated foundation apply from CI. Companion to tf-apply.yml, but for the ONE stack the
+# tf-apply role cannot apply: state-foundation/foundation. Foundation creates/owns the account IAM (incl. the
+# gha-tf-apply role), and gha-tf-apply is deliberately unable to modify itself or foundation IAM -- so
+# foundation cannot go through tf-apply.yml. This workflow assumes the separate, privileged
+# `<name_prefix>-<env>-gha-tf-bootstrap` role (foundation/tf_bootstrap_role.tf), which trusts ONLY this repo
+# running against the reviewer-gated GitHub Environment `tf-bootstrap-<env>` (configured with STRICTER
+# required reviewers than tf-apply-<env>).
+#
+# HARD-PINNED to state-foundation/foundation: there is NO stack input. This role is never used for any other
+# stack. There is NO destroy mode either -- destroying foundation would detonate the whole env; do that
+# deliberately via the local reconstitute teardown, not this button.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target env (must be wired + enabled in envs.conf)"
+        type: choice
+        options: [staging, sandbox, exp-sandbox, prod-preview, dev, prod]
+        required: true
+      mode:
+        description: "plan (read-only) or apply"
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+
+permissions:
+  id-token: write # request the GitHub OIDC token
+  contents: read
+
+concurrency:
+  # One in-flight foundation run per env; do NOT cancel an apply mid-flight.
+  group: tf-bootstrap-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  # Hard-pinned -- the bootstrap role + workflow exist ONLY for the foundation stack.
+  STACK: state-foundation/foundation
+
+jobs:
+  tf-bootstrap:
+    runs-on: ubuntu-latest
+    # Reviewer-gated per-env environment, STRICTER than tf-apply-<env>. The OIDC token's sub carries
+    # `environment:tf-bootstrap-<env>`, which the gha-tf-bootstrap role trust requires -- so BOTH plan and
+    # apply wait for this environment's required reviewers.
+    environment: tf-bootstrap-${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve env config (SSOT -- envs.conf via policy.sh)
+        run: env-reconstitute/lib/ci-env.sh "${{ inputs.environment }}" >> "$GITHUB_ENV"
+
+      - name: Compute role ARN, stack dir, backend path, TF version
+        run: |
+          echo "TF_BOOTSTRAP_ROLE_ARN=arn:aws:iam::${CI_AWS_ACCOUNT}:role/${RECON_NAME_PREFIX}-${RECON_ENV}-gha-tf-bootstrap" >> "$GITHUB_ENV"
+          echo "STACK_DIR=infra/${STACK}" >> "$GITHUB_ENV"
+          echo "BACKEND_PATH=${GITHUB_WORKSPACE}/infra/state-foundation/${CI_BACKEND_HCL}" >> "$GITHUB_ENV"
+          echo "TF_VERSION=$(cat .terraform-version)" >> "$GITHUB_ENV"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.TF_BOOTSTRAP_ROLE_ARN }}
+          aws-region: ${{ env.CI_REGION }}
+
+      - name: Verify assumed account matches the target env (fail-closed)
+        run: |
+          got="$(aws sts get-caller-identity --query Account --output text)"
+          if [ "$got" != "$CI_AWS_ACCOUNT" ]; then
+            echo "::error::assumed account $got != expected $CI_AWS_ACCOUNT for env $RECON_ENV"; exit 1
+          fi
+          echo "OK: operating in account $got (env $RECON_ENV, stack ${STACK}, mode ${{ inputs.mode }})"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform init + select workspace
+        working-directory: ${{ env.STACK_DIR }}
+        run: |
+          terraform init -input=false -reconfigure -backend-config="$BACKEND_PATH"
+          terraform workspace select "$RECON_ENV" 2>/dev/null || terraform workspace new "$RECON_ENV"
+          echo "workspace: $(terraform workspace show)"
+
+      - name: Terraform plan
+        if: ${{ inputs.mode == 'plan' }}
+        working-directory: ${{ env.STACK_DIR }}
+        run: |
+          . "${GITHUB_WORKSPACE}/env-reconstitute/lib/stack-vars.sh"
+          # shellcheck disable=SC2046  # intentional word-split of the -var flags
+          terraform plan -input=false $(stack_tf_vars "$STACK")
+
+      - name: Terraform apply
+        if: ${{ inputs.mode == 'apply' }}
+        working-directory: ${{ env.STACK_DIR }}
+        run: |
+          . "${GITHUB_WORKSPACE}/env-reconstitute/lib/stack-vars.sh"
+          # shellcheck disable=SC2046  # intentional word-split of the -var flags
+          terraform apply -input=false -auto-approve $(stack_tf_vars "$STACK")
