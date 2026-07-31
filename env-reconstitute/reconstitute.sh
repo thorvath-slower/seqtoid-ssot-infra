@@ -205,6 +205,15 @@ export RECON_SMOKE_URL="${RECON_SMOKE_URL:-$(policy "$ENV" smoke_url "")}"
 export RECON_AUTH0_SRC_ENV="${RECON_AUTH0_SRC_ENV:-$(policy "$ENV" auth0_src_env "")}"
 export RECON_SEED_USERS_SRC_ENV="${RECON_SEED_USERS_SRC_ENV:-$(policy "$ENV" seed_users_src_env "")}"
 
+# Full taxon lineage load (dataload stage, hooks/full-taxon-load-<env>.sh). The chart's PreSync taxon-load
+# seeds a fast SLICE; this runs the blue/green FULL load over it so a rebuilt user-facing env serves the
+# whole lineage. Gated + idempotent (skips when the DB already holds >= min_rows). Blank/absent policy =>
+# the hook's own defaults; taxon_full_load=false disables it. Bump version/file_key on a taxon refresh.
+export RECON_TAXON_FULL_LOAD="${RECON_TAXON_FULL_LOAD:-$(policy "$ENV" taxon_full_load "")}"
+export RECON_TAXON_FULL_VERSION="${RECON_TAXON_FULL_VERSION:-$(policy "$ENV" taxon_full_version "")}"
+export RECON_TAXON_FULL_FILE_KEY="${RECON_TAXON_FULL_FILE_KEY:-$(policy "$ENV" taxon_full_file_key "")}"
+export RECON_TAXON_FULL_MIN_ROWS="${RECON_TAXON_FULL_MIN_ROWS:-$(policy "$ENV" taxon_full_min_rows "")}"
+
 # Per-env terraform S3 backend config (each env's state in its OWN account -- no cross-account
 # state). Resolved to an ABSOLUTE path (from infra/state-foundation/) so the provision/teardown
 # stages can pass it as -backend-config from inside any stack dir. If the configured file does
