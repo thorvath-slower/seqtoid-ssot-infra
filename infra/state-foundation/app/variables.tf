@@ -67,3 +67,13 @@ variable "reference_bucket_names" {
   type    = list(string)
   default = ["seqtoid-public-references", "cypherid-public-references-dev-941377154785"]
 }
+
+# S3 bulk-import SOURCE buckets the web role may LIST + READ for the samples_controller#bulk_import flow
+# (users point the "S3" upload tab at a path in one of these). Mirrors dev's seqtoid-web-dev-app allowlist,
+# which is why S3 import works on dev. Cross-account buckets here ALSO need a bucket policy on the owning
+# side granting this account (seqtoid-sandbox lives in the sandbox account 941377154785 and grants dev's
+# account today -- the staging/prod-preview account must be added there too).
+variable "import_source_bucket_names" {
+  type    = list(string)
+  default = ["seqtoid-sandbox"]
+}
