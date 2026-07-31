@@ -240,6 +240,38 @@ data "aws_iam_policy_document" "perms" {
       resources = [for b in var.reference_bucket_names : "arn:${local.partition}:s3:::${b}/*"]
     }
   }
+  # S3 bulk-import SOURCE buckets: the samples_controller#bulk_import flow lists a user-provided S3 path
+  # with the web pod's OWN role (samples_helper S3_CLIENT_LOCAL), so the role must be able to read the
+  # import-source buckets or the listing AccessDenies and the UI shows a generic "no valid samples". Mirrors
+  # dev's seqtoid-web-dev-app grant (which allowlists seqtoid-sandbox etc.), which is why S3 import works on
+  # dev. Cross-account buckets ALSO need a bucket policy granting this account (e.g. seqtoid-sandbox).
+  dynamic "statement" {
+    for_each = length(var.import_source_bucket_names) > 0 ? [1] : []
+    content {
+      sid       = "ImportSourceBucketsList"
+      effect    = "Allow"
+      actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+      resources = [for b in var.import_source_bucket_names : "arn:${local.partition}:s3:::${b}"]
+    }
+  }
+  dynamic "statement" {
+    for_each = length(var.import_source_bucket_names) > 0 ? [1] : []
+    content {
+      sid       = "ImportSourceBucketsRead"
+      effect    = "Allow"
+      actions   = ["s3:GetObject", "s3:GetObjectTagging"]
+      resources = [for b in var.import_source_bucket_names : "arn:${local.partition}:s3:::${b}/*"]
+    }
+  }
+  # Lambda invoke: the app invokes the taxon-indexing concurrency-manager (IndexTaxons -> heatmap) + other
+  # helper lambdas. Without this the role AccessDenies lambda:InvokeFunction (IndexTaxons dead-letters).
+  # Mirrors dev's seqtoid-web-dev-app grant (function:* in this account+region).
+  statement {
+    sid       = "InvokeAccountLambdas"
+    effect    = "Allow"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:${local.partition}:lambda:${var.region}:${local.account_id}:function:*"]
+  }
   # Step Functions: dispatch + track pipeline runs. The real state-machine ARNs live in
   # workflow-infra and may not exist during a lean rehearsal; scope to the account's SFNs for now.
   statement {
