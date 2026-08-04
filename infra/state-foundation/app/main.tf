@@ -130,10 +130,19 @@ resource "aws_s3_bucket_cors_configuration" "samples" {
   bucket = aws_s3_bucket.samples.id
   cors_rule {
     allowed_headers = ["*"]
-    allowed_methods = ["GET", "PUT", "POST", "HEAD", "DELETE"]
+    allowed_methods = ["PUT", "POST", "GET", "DELETE"]
     allowed_origins = [var.cors_allowed_origin]
     expose_headers  = ["ETag", "x-amz-checksum-sha256"]
-    max_age_seconds = 3000
+  }
+
+  # For Nextclade integration via presigned links. clades.nextstrain.org fetches the
+  # presigned clade_exports/ URL from the browser (a cross-origin read), so it needs its
+  # own GET grant. Mirrors dev (cypherid-web-infra .../envs/dev/db/bucket.tf); the env-host
+  # rule above only covers uploads, so without this the "Send to Nextclade" export fails
+  # with a CORS network error. Both the latest and v2 Nextclade Web origins are allowed.
+  cors_rule {
+    allowed_methods = ["GET"]
+    allowed_origins = ["https://clades.nextstrain.org", "https://v2.clades.nextstrain.org"]
   }
 }
 
